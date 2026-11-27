@@ -1,0 +1,153 @@
+import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
+import { PollarProvider, usePollar } from '@pollar/react';
+import { Coins } from 'lucide-react';
+import {
+  getOrCreatePollarClient,
+  toBaseUnitsString,
+  type PollarUiContextValue,
+} from './lib/pollar';
+import { DEFAULT_DEVNET_USDC_MINT } from './lib/env';
+import { ConnectPage } from './pages/ConnectPage';
+import { PayPage } from './pages/PayPage';
+
+function PortalLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-slate-950 via-slate-950 to-slate-900">
+      <header className="border-b border-slate-800/80 bg-slate-950/80 backdrop-blur">
+        <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-4">
+          <Link to="/connect" className="flex items-center gap-2.5 text-white">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30">
+              <Coins className="h-5 w-5" />
+            </span>
+            <div>
+              <span className="text-base font-bold tracking-tight">HivePay Portal</span>
+              <span className="ml-2 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-emerald-300">
+                Devnet
+              </span>
+            </div>
+          </Link>
+          <nav className="flex items-center gap-4 text-xs font-medium text-slate-400">
+            <a href="/" className="hover:text-white">
+              Dashboard
+            </a>
+            <Link to="/connect" className="hover:text-white">
+              Connect Wallet
+            </Link>
+          </nav>
+        </div>
+      </header>
+      <main className="mx-auto max-w-3xl px-4 py-8">{children}</main>
+    </div>
+  );
+}
+
+function ConfiguredPollarRoutes() {
+  const { isAuthenticated, wallets, wallet, login, openLoginModal, logout, sendPayment } =
+    usePollar();
+  const solanaWallet =
+    wallets.find((w) => w.chain === 'SOLANA') ||
+    (wallet?.chain === 'SOLANA' ? wallet : null);
+
+  const walletProvider = solanaWallet
+    ? solanaWallet.custody === 'external'
+      ? 'external'
+      : 'pollar_managed'
+    : 'pollar_managed';
+  const walletLabel = solanaWallet
+    ? String(solanaWallet.provider || solanaWallet.custody || 'pollar_managed')
+    : 'pollar_managed';
+  const pollarUserId = solanaWallet ? `${solanaWallet.custody}:${walletLabel}` : '';
+
+  const bridgeValue: PollarUiContextValue = {
+    configured: true,
+    isAuthenticated,
+    solanaAddress: solanaWallet?.address || '',
+    walletProvider,
+    pollarUserId,
+    loginWithGoogle: async () => {
+      await login({ provider: 'google' });
+    },
+    loginWithEmail: async (email: string) => {
+      await login({ provider: 'email', email });
+    },
+    openWalletModal: async () => {
+      await openLoginModal();
+    },
+    logoutSession: async () => {
+      await logout();
+    },
+    sendSolanaPayment: async ({ destination, amount, token, usdcMint }) => {
+      const upper = String(token || 'SOL').toUpperCase();
+      const decimals = upper === 'USDC' ? 6 : 9;
+      const baseAmount = toBaseUnitsString(amount, decimals);
+      const mint = upper === 'USDC' ? usdcMint || DEFAULT_DEVNET_USDC_MINT : undefined;
+      return sendPayment({
+        chain: 'SOLANA',
+        destination,
+        amount: baseAmount,
+        ...(mint ? { mint } : {}),
+      });
+    },
+  };
+
+  return (
+    <Routes>
+      <Route path="/" element={<Navigate to="/connect" replace />} />
+      <Route path="/connect" element={<ConnectPage pollar={bridgeValue} />} />
+      <Route path="/pay/:id" element={<PayPage pollar={bridgeValue} />} />
+      <Route path="*" element={<Navigate to="/connect" replace />} />
+    </Routes>
+  );
+}
+
+function UnconfiguredPollarRoutes() {
+  const noopValue: PollarUiContextValue = {
+    configured: false,
+    isAuthenticated: false,
+    solanaAddress: '',
+    walletProvider: '',
+    pollarUserId: '',
+    loginWithGoogle: async () => {
+      throw new Error('VITE_POLLAR_PUBLISHABLE_KEY is not configured.');
+    },
+    loginWithEmail: async () => {
+      throw new Error('VITE_POLLAR_PUBLISHABLE_KEY is not configured.');
+    },
+    openWalletModal: async () => {
+      throw new Error('VITE_POLLAR_PUBLISHABLE_KEY is not configured.');
+    },
+    logoutSession: async () => undefined,
+    sendSolanaPayment: async () => {
+      throw new Error('VITE_POLLAR_PUBLISHABLE_KEY is not configured.');
+    },
+  };
+
+  return (
+    <Routes>
+      <Route path="/" element={<Navigate to="/connect" replace />} />
+      <Route path="/connect" element={<ConnectPage pollar={noopValue} />} />
+      <Route path="/pay/:id" element={<PayPage pollar={noopValue} />} />
+      <Route path="*" element={<Navigate to="/connect" replace />} />
+    </Routes>
+  );
+}
+
+export function App() {
+  const client = getOrCreatePollarClient();
+
+  return (
+    <BrowserRouter>
+      <PortalLayout>
+        {client ? (
+          <PollarProvider client={client}>
+            <ConfiguredPollarRoutes />
+          </PollarProvider>
+        ) : (
+          <UnconfiguredPollarRoutes />
+        )}
+      </PortalLayout>
+    </BrowserRouter>
+  );
+}
+
+export default App;

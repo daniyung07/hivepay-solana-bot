@@ -1,0 +1,399 @@
+"""
+routers/baileys_router.py
+Loopback-only internal HTTP bridge between Node.js `@whiskeysockets/baileys` workers
+and HivePay's Python commerce, OCR receipt, Pollar, Supabase, and ElevenLabs pipeline.
+"""
+
+from __future__ import annotations
+
+import base64
+from collections import deque
+import hmac
+import os
+import random
+import re
+import time
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+
+import ai_solana
+import command_router
+import media_extractor
+from routers.deps import get_session_manager, is_local_loopback_request
+from session_manager import get_internal_secret
+import solana_db
+import solana_engine
+import supabase_bridge
+
+router = APIRouter()
+
+BOT_REPLY_PREFIXES = (
+    "⚡", "💰", "💳", "✅", "❌", "🤖", "🔥", "🏦", "📦", "🔐",
+    "🎉", "⚠️", "🛍️", "✍️", "⏳", "🎯", "🏆", "📭", "📋", "🛒",
+    "🚫", "⛔", "📸", "❓", "📬", "👋",
+)
+
+_RECENT_BOT_REPLIES = deque(maxlen=80)
+_RECENT_GREETING_AT: dict[str, float] = {}
+_AI_AGENT: Optional[ai_solana.SolanaAIAgent] = None
+
+_CASUAL_GREETING_PHRASES = frozenset({
+    "hi", "hello", "hey", "yo", "sup", "hola", "hii", "heyy",
+    "good morning", "good afternoon", "good evening", "morning", "evening",
+    "how far", "howfar", "how you doing", "how are you", "boss", "chief",
+    "start", "menu",
+})
+
+
+def _is_casual_greeting(text: str) -> bool:
+    """Return True for conversational greetings that do not include an explicit '!' or '/' command."""
+    cleaned = re.sub(r"[!.,?]+$", "", (text or "").strip().lower())
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return cleaned in _CASUAL_GREETING_PHRASES
+
+
+def _sender_is_ignored(ignored_raw: str, sender_phone: str, sender_jid: str, push_name: str) -> bool:
+    """Return True if the incoming sender matches a personal Do-Not-Reply entry in ignored_contacts."""
+    if not ignored_raw:
+        return False
+    tokens = [t.strip().lower() for t in re.split(r"[,;\n\r]+", ignored_raw) if t.strip()]
+    if not tokens:
+        return False
+    s_digits = re.sub(r"\D", "", sender_phone or sender_jid or "")
+    s_name = (push_name or "").strip().lower()
+    for tok in tokens:
+        t_digits = re.sub(r"\D", "", tok)
+        if t_digits and len(t_digits) >= 7 and s_digits.endswith(t_digits[-10:]):
+            return True
+        if s_name and tok == s_name:
+            return True
+    return False
+
+
+def _get_ai_agent() -> ai_solana.SolanaAIAgent:
+    global _AI_AGENT
+    if _AI_AGENT is None:
+        _AI_AGENT = ai_solana.SolanaAIAgent()
+    return _AI_AGENT
+
+
+def _is_bot_reply(text: str) -> bool:
+    """Return True if a message matches known bot output prefixes or recent replies."""
+    if not text:
+        return False
+    stripped = text.strip()
+    if stripped.startswith(BOT_REPLY_PREFIXES):
+        return True
+    for prefix in BOT_REPLY_PREFIXES:
+        if "\ufe0f" in prefix and stripped.startswith(prefix.replace("\ufe0f", "")):
+            return True
+    normalized = " ".join(stripped.split())[:80]
+    return bool(normalized and normalized in _RECENT_BOT_REPLIES)
+
+
+def _require_internal_secret(request: Request) -> None:
+    """Allow only authenticated loopback calls from spawned Baileys worker processes."""
+    if not is_local_loopback_request(request):
+        raise HTTPException(status_code=403, detail="Internal Baileys bridge is loopback-only.")
+    provided = (request.headers.get("X-Baileys-Secret") or "").strip()
+    expected = get_internal_secret()
+    if not provided or not expected or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=401, detail="Invalid internal Baileys secret.")
+
+
+class BaileysEventRequest(BaseModel):
+    merchant_id: int
+    status: str
+    message: str = ""
+    pid: Optional[int] = None
+    pairing_code: Optional[str] = ""
+    phone_jid: Optional[str] = ""
+
+
+class BaileysInboundRequest(BaseModel):
+    merchant_id: int
+    remote_jid: str
+    sender_jid: str = ""
+    sender_phone: str = ""
+    push_name: str = ""
+    from_me: bool = False
+    is_self_chat: bool = False
+    is_group: bool = False
+    text: str = ""
+    image_base64: str = ""
+
+
+class BaileysPollarNotifiedRequest(BaseModel):
+    tx_id: str
+
+
+@router.post("/api/internal/baileys/event")
+def api_baileys_event(req: BaileysEventRequest, request: Request):
+    """Sync Baileys connection lifecycle events into SQLite/Supabase session state."""
+    _require_internal_secret(request)
+    mid = int(req.merchant_id)
+    st = (req.status or "STARTING").strip().upper()
+    acc = solana_db.get_merchant_by_id(mid)
+    merchant = (acc or {}).get("merchant") or {}
+    paths = get_session_manager().get_session_paths(mid)
+
+    solana_db.upsert_whatsapp_session(
+        merchant_id=mid,
+        session_key=f"merchant_{mid}",
+        profile_dir=str(paths["auth_dir"]),
+        state_file=str(paths["state_file"]),
+        qr_file=str(paths["qr_file"]),
+        bound_phone=merchant.get("phone") or "unknown",
+        bound_email=merchant.get("email") or "unknown@hivepay.trade",
+        bound_wallet=merchant.get("wallet") or "",
+        wallet_type=merchant.get("wallet_type") or "non_custodial",
+        status=st,
+        pid=req.pid,
+        last_error=req.message if st == "OFFLINE" else None,
+    )
+    if st == "ONLINE":
+        solana_db.mark_merchant_wa_connected(mid)
+    return {"ok": True, "status": st}
+
+
+@router.post("/api/internal/baileys/inbound")
+def api_baileys_inbound(req: BaileysInboundRequest, request: Request):
+    """Route inbound Baileys messages/receipts through OCR, commands, AI, and ElevenLabs TTS."""
+    _require_internal_secret(request)
+    mid = int(req.merchant_id)
+    _, live_settings = command_router._resolve_active_merchant_context(mid)
+    allow_self = bool(live_settings.get("allow_self_commands", True))
+    allow_ocr = bool(live_settings.get("enable_receipt_ocr", True))
+    allow_ai = bool(live_settings.get("enable_ai_natural_language", True))
+    allow_voice = bool(live_settings.get("enable_voice_receipts", False))
+
+    raw_text = (req.text or "").strip()
+    if _is_bot_reply(raw_text):
+        return {"reply_text": None}
+
+    is_explicit_cmd = raw_text.startswith("!") or raw_text.startswith("/")
+    if req.from_me:
+        if not allow_self:
+            return {"reply_text": None}
+        if not req.is_self_chat and not is_explicit_cmd:
+            return {"reply_text": None}
+
+    # Build canonical sender handle (+234... prefixed with @ when needed)
+    raw_phone = (req.sender_phone or "").strip()
+    if not raw_phone:
+        bare = (req.sender_jid or req.remote_jid or "").split("@")[0].split(":")[0]
+        digits = "".join(ch for ch in bare if ch.isdigit())
+        raw_phone = f"+{digits}" if digits else (req.push_name or "User").strip()
+    sender_handle = raw_phone if raw_phone.startswith("@") else f"@{raw_phone}"
+
+    ignored_raw = str(live_settings.get("ignored_contacts") or "").strip()
+    if ignored_raw and not req.is_self_chat and not is_explicit_cmd:
+        if _sender_is_ignored(ignored_raw, raw_phone, req.sender_jid, req.push_name):
+            return {"reply_text": None}
+
+    if raw_text and not req.from_me:
+        try:
+            solana_db.add_chat_turn(sender_handle, "user", raw_text, merchant_id=mid)
+            from routers import realtime
+            import push_engine
+
+            realtime.notify_merchant_stream(mid)
+            if live_settings.get("enable_chrome_notifications", True):
+                push_engine.send_web_push_async(
+                    mid,
+                    {
+                        "kind": "incoming_message",
+                        "title": f"WhatsApp: {raw_phone}",
+                        "body": raw_text[:180],
+                        "url": "/dashboard/transfers",
+                        "tag": f"hivepay-msg-{mid}",
+                        "requireInteraction": False,
+                    },
+                )
+        except Exception:
+            pass
+
+    reply_result = None
+
+    # 1. Receipt Image OCR + Gemini Vision Fallback
+    if req.image_base64 and allow_ocr:
+        try:
+            img_bytes = base64.b64decode(req.image_base64)
+        except Exception:
+            img_bytes = b""
+
+        if img_bytes:
+            ocr_text = media_extractor.extract_image_ocr(img_bytes)
+            if ocr_text:
+                reply_result = command_router.handle_image_receipt(
+                    sender_handle,
+                    ocr_text,
+                    merchant_id=mid,
+                )
+
+            if (not reply_result or not reply_result.get("reply_text")) and allow_ai:
+                try:
+                    vision_ref = _get_ai_agent().analyze_receipt_image(img_bytes, sender_handle)
+                    if vision_ref:
+                        if vision_ref.startswith("sol_buy_"):
+                            reply_result = command_router.handle_command(
+                                sender_handle, f"!paid {vision_ref}", merchant_id=mid
+                            )
+                        elif vision_ref == "PAID_CONFIRMED":
+                            reply_result = command_router.handle_command(
+                                sender_handle, "!paid", merchant_id=mid
+                            )
+                except Exception:
+                    pass
+
+    # 2. Onboarding State -> Explicit Commands (! / /) -> Natural English AI Intent
+    if (not reply_result or not reply_result.get("reply_text")) and raw_text:
+        clean_sender = command_router._clean_handle(sender_handle)
+        onboarding_state = None
+        try:
+            onboarding_state = solana_db.get_onboarding_state(clean_sender or sender_handle)
+        except Exception:
+            onboarding_state = None
+
+        if onboarding_state:
+            reply_result = command_router.handle_onboarding_reply(
+                sender_handle, raw_text, merchant_id=mid
+            )
+
+        if not reply_result or not reply_result.get("reply_text"):
+            greeting_mode = str(live_settings.get("greeting_mode") or "smart_welcome").strip().lower()
+            bot_name = (live_settings.get("bot_display_name") or "HivePay").strip() or "HivePay"
+            if not is_explicit_cmd and _is_casual_greeting(raw_text) and not req.is_self_chat:
+                if req.is_group and greeting_mode != "full_bot_menu":
+                    return {"reply_text": None}
+                known_user = None
+                try:
+                    known_user = solana_db.get_user(clean_sender or sender_handle)
+                except Exception:
+                    known_user = None
+                if not known_user:
+                    if greeting_mode == "prefix_only":
+                        return {"reply_text": None}
+                    if greeting_mode == "smart_welcome":
+                        c_key = f"{mid}:{clean_sender or sender_handle}"
+                        now_ts = time.time()
+                        last_ts = _RECENT_GREETING_AT.get(c_key, 0.0)
+                        if (now_ts - last_ts) < 6 * 3600:
+                            return {"reply_text": None}
+                        if len(_RECENT_GREETING_AT) > 2000:
+                            _RECENT_GREETING_AT.clear()
+                        _RECENT_GREETING_AT[c_key] = now_ts
+                        hybrid_msg = (
+                            f"👋 Hi! Thanks for messaging *{bot_name}*.\n\n"
+                            "• If you're here for Solana orders or crypto, type `!help` or `!buy 0.1`.\n"
+                            "• Otherwise, just send your message and I'll reply personally shortly!"
+                        )
+                        _RECENT_BOT_REPLIES.append(" ".join(hybrid_msg.split())[:80])
+                        return {"reply_text": hybrid_msg, "voice_file_path": None, "typing_delay_ms": random.randint(900, 1500)}
+
+            if raw_text.startswith("!") or raw_text.startswith("/"):
+                cmd = raw_text
+            elif allow_ai:
+                cmd = _get_ai_agent().parse_intent(
+                    sender_handle,
+                    raw_text,
+                    sol_naira_rate=live_settings.get("sol_naira_rate"),
+                )
+            else:
+                cmd = None
+
+            if cmd:
+                if cmd.startswith("!") or cmd.startswith("/"):
+                    reply_result = command_router.handle_command(
+                        sender_handle, cmd, merchant_id=mid
+                    )
+                else:
+                    reply_result = {"reply_text": cmd, "voice_file": None}
+
+    if not reply_result or not reply_result.get("reply_text"):
+        return {"reply_text": None}
+
+    reply_text = str(reply_result["reply_text"]).strip()
+    if not reply_text:
+        return {"reply_text": None}
+
+    _RECENT_BOT_REPLIES.append(" ".join(reply_text.split())[:80])
+    try:
+        solana_db.add_chat_turn(sender_handle, "bot", reply_text)
+    except Exception:
+        pass
+
+    voice_file = reply_result.get("voice_file")
+    voice_path = voice_file if (allow_voice and voice_file and os.path.isfile(voice_file)) else None
+
+    return {
+        "reply_text": reply_text,
+        "voice_file_path": voice_path,
+        "typing_delay_ms": random.randint(1100, 1900),
+    }
+
+
+@router.get("/api/internal/baileys/pollar-pending")
+def api_baileys_pollar_pending(request: Request, merchant_id: Optional[int] = None):
+    """Return confirmed unnotified Pollar transactions formatted for Baileys delivery."""
+    _require_internal_secret(request)
+    rows = supabase_bridge.list_confirmed_unnotified_transactions(limit=10, merchant_id=merchant_id)
+    _, cfg = command_router._resolve_active_merchant_context(merchant_id)
+    allow_voice = bool(cfg.get("enable_voice_receipts", False))
+
+    items = []
+    for tx in rows:
+        tx_id = str(tx.get("id") or "")
+        sender_phone = str(tx.get("sender_phone") or "").strip()
+        if not tx_id or not sender_phone:
+            continue
+        amount_val = float(tx.get("amount") or 0.0)
+        token_name = str(tx.get("token") or "SOL").upper()
+        tx_sig = str(tx.get("tx_signature") or "").strip()
+        recipient_addr = str(tx.get("recipient_address") or "").strip()
+        explorer_url = solana_engine.build_tx_explorer_url(tx_sig) if tx_sig else ""
+
+        lines = [
+            "✅ *Pollar Payment Confirmed On-Chain!*",
+            f"• *Amount:* *{amount_val:g} {token_name}*",
+            f"• *To:* `{recipient_addr}`",
+            f"• *Checkout ID:* `{tx_id}`",
+        ]
+        if tx_sig:
+            lines.append(f"• *Signature:* `{tx_sig[:12]}...`")
+        if explorer_url:
+            lines.append(f"🔗 *Solana Explorer:* {explorer_url}")
+        reply_text = "\n".join(lines)
+        _RECENT_BOT_REPLIES.append(" ".join(reply_text.split())[:80])
+
+        voice_path = None
+        if allow_voice:
+            spoken_summary = f"Payment confirmed! {amount_val:g} {token_name} has been sent on Solana."
+            candidate = command_router._maybe_generate_voice(
+                spoken_summary,
+                f"pollar_{tx_id[:8]}",
+                settings=cfg,
+            )
+            if candidate and os.path.isfile(candidate):
+                voice_path = candidate
+
+        items.append(
+            {
+                "id": tx_id,
+                "recipient_phone": sender_phone,
+                "reply_text": reply_text,
+                "voice_file_path": voice_path,
+            }
+        )
+
+    return {"items": items}
+
+
+@router.post("/api/internal/baileys/pollar-notified")
+def api_baileys_pollar_notified(req: BaileysPollarNotifiedRequest, request: Request):
+    """Mark a Pollar transaction as notified after Baileys confirms delivery."""
+    _require_internal_secret(request)
+    ok = supabase_bridge.mark_transaction_notified(req.tx_id)
+    return {"ok": bool(ok), "tx_id": req.tx_id}
