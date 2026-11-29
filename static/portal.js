@@ -352,6 +352,16 @@ function toggleTheme() {
    Runtime Environment Strip & Telemetry
    ========================================================================== */
 
+function updateGoogleAuthButtons() {
+    const enabled = Boolean(googleAuthConfig && googleAuthConfig.enabled);
+    ['btn-google-register', 'btn-google-login'].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.classList.toggle('hidden', !enabled);
+        el.hidden = !enabled;
+    });
+}
+
 async function loadRuntimeInfo() {
     try {
         const [rtRes, gRes] = await Promise.all([
@@ -361,6 +371,7 @@ async function loadRuntimeInfo() {
         if (gRes && gRes.ok) {
             try { googleAuthConfig = await gRes.json(); } catch (e) {}
         }
+        updateGoogleAuthButtons();
         if (!rtRes.ok) return;
         const info = await rtRes.json();
         const waDigits = String(info.whatsapp_number || runtimeInfo.whatsapp_number || '2349134105732').replace(/\D/g, '') || '2349134105732';
@@ -521,6 +532,7 @@ function openAuthModal(defaultTab = 'reg', opts = {}) {
     modal.setAttribute('aria-hidden', 'false');
     if (vAuth) vAuth.classList.remove('hidden');
     document.body.classList.add('hp-modal-open');
+    updateGoogleAuthButtons();
 
     if (!opts.preserveErrors) {
         ['err-register', 'err-login', 'err-reset'].forEach(id => {
@@ -3815,6 +3827,7 @@ async function startGoogleAuth(mode = 'reg') {
             const res = await fetch('/api/auth/google/config', { credentials: 'same-origin' });
             const cfg = await res.json();
             googleAuthConfig = cfg;
+            updateGoogleAuthButtons();
             if (res.ok && cfg && cfg.enabled) {
                 window.location.href = '/api/auth/google/start';
                 return;
