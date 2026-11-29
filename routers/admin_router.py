@@ -5,6 +5,8 @@ Private platform founder/admin endpoints for cross-merchant telemetry and T+1 se
 
 from __future__ import annotations
 
+from typing import Optional
+
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
@@ -16,6 +18,53 @@ router = APIRouter()
 
 class SettleT1OrderRequest(BaseModel):
     payout_reference: str
+
+
+class CreateTrialKeysRequest(BaseModel):
+    count: int = 1
+
+
+def _require_admin(request: Request) -> dict:
+    ctx = get_authenticated_context(request)
+    if not is_platform_admin(ctx["merchant"]):
+        raise HTTPException(
+            status_code=403,
+            detail="Admin access restricted to platform founder accounts.",
+        )
+    return ctx
+
+
+@router.get("/api/admin/trial-keys")
+@router.get("/api/dashboard/admin/trial-keys")
+def api_admin_list_trial_keys(request: Request):
+    """List admin-issued 1-day tester trial keys (founder/admin only)."""
+    _require_admin(request)
+    return {"success": True, **solana_db.list_admin_trial_keys()}
+
+
+@router.post("/api/admin/trial-keys")
+@router.post("/api/dashboard/admin/trial-keys")
+def api_admin_create_trial_keys(request: Request, req: Optional[CreateTrialKeysRequest] = None):
+    """Issue up to 3 single-use 1-day tester trial keys (`SOLA-TRIAL-1D-XXXX`)."""
+    _require_admin(request)
+    count = int(req.count) if req and req.count is not None else 1
+    try:
+        res = solana_db.create_admin_trial_keys(count=count, plan_days=1, max_total_keys=3)
+        return {"success": True, **res}
+    except solana_db.SolanaDBError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+
+@router.delete("/api/admin/trial-keys/{token_code}")
+@router.delete("/api/dashboard/admin/trial-keys/{token_code}")
+def api_admin_revoke_trial_key(token_code: str, request: Request):
+    """Revoke an unused 1-day tester trial key to free its slot."""
+    _require_admin(request)
+    try:
+        res = solana_db.revoke_unused_trial_key(token_code)
+        return {"success": True, **res}
+    except solana_db.SolanaDBError as err:
+        raise HTTPException(status_code=400, detail=str(err))
 
 
 @router.get("/api/admin/overview")

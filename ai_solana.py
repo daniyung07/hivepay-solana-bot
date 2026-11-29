@@ -10,7 +10,7 @@ import os
 import re
 import time
 import logging
-from typing import Optional
+from typing import Any, Dict, Optional
 from google import genai
 from google.genai import types
 
@@ -28,11 +28,49 @@ AVAILABLE_MODELS = [
 ]
 
 VALID_COMMAND_PREFIXES = (
-    "!help", "!balance", "!buy", "!paid", "!send", "!pollar", "!usdc",
+    "!start", "!help", "!balance", "!buy", "!price", "!paid", "!send", "!pollar", "!usdc",
     "!deposit", "!fund", "!withdraw",
     "!bounty", "!done", "!bounties", "!orders", "!requests", "!cancel",
     "!wallet", "!connect", "!verify", "!stock",
 )
+
+_COMMERCIAL_GATE_RE = re.compile(
+    r"(?i)\b(?:buy|wan\s+buy|make\s+i\s+buy|sell|sol(?:ana)?|usdc|price|rate|naira|ngn|discount|reduce|last\s+price|how\s+much(?:\s+be)?|cost|cheap|deal|pay|order|send|dash\s+me|transfer|wallet|abeg|wetin\s+dey\s+sup|how\s+far|bounty|bounties|escrow|confirm|paid)\b"
+)
+
+_NUMBER_WORDS = {
+    "one": "1",
+    "two": "2",
+    "three": "3",
+    "four": "4",
+    "five": "5",
+    "six": "6",
+    "seven": "7",
+    "eight": "8",
+    "nine": "9",
+    "ten": "10",
+    "half": "0.5",
+    "quarter": "0.25",
+}
+
+
+def _replace_number_words(text: str) -> str:
+    """Convert English quantity words (one..ten, half, quarter) to digits for deterministic intent parsing."""
+    if not text:
+        return ""
+    out = re.sub(r"(?i)\b(?:a\s+half|half\s+(?:a|of\s+a))\b", "0.5", text)
+    out = re.sub(r"(?i)\b(?:a\s+quarter|quarter\s+(?:of\s+a))\b", "0.25", out)
+
+    def _sub_word(m: re.Match) -> str:
+        word = m.group(1).lower()
+        return _NUMBER_WORDS.get(word, m.group(0))
+
+    # Avoid replacing idioms like 'no one' or 'one of'
+    return re.sub(
+        r"(?i)(?<!\bno\s)\b(one|two|three|four|five|six|seven|eight|nine|ten|half|quarter)\b(?!\s+of\b)",
+        _sub_word,
+        out,
+    )
 
 
 class SolanaAIAgent:
@@ -59,7 +97,7 @@ class SolanaAIAgent:
             return
         key = self.api_keys[self.current_key_idx]
         try:
-            self.client = genai.Client(api_key=key)
+            self.client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=15000))
             logger.info("Solana Trader AI initialized with key #%d", self.current_key_idx + 1)
         except Exception as e:
             logger.error("Failed to init genai Client: %s", e)
@@ -70,7 +108,7 @@ class SolanaAIAgent:
         self.current_key_idx = (self.current_key_idx + 1) % len(self.api_keys)
         key = self.api_keys[self.current_key_idx]
         try:
-            self.client = genai.Client(api_key=key)
+            self.client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=15000))
             logger.info("Rotated to Gemini API key #%d", self.current_key_idx + 1)
         except Exception as e:
             logger.error("Key rotation failed: %s", e)
@@ -99,10 +137,13 @@ class SolanaAIAgent:
         sender_handle: str,
         message_text: str,
         sol_naira_rate: Optional[float] = None,
+        merchant_id: Optional[int] = None,
+        settings: Optional[Dict[str, Any]] = None,
     ) -> Optional[str]:
         """
-        Processes an incoming message using Gemini AI as a dedicated Solana Trader.
-        Maps the message strictly to a verified Solana bot command starting with '!'.
+        Processes an incoming message as a dedicated Solana Trader.
+        Tier 1: Zero-token deterministic regexes, slot filling, and floor negotiation.
+        Tier 2: Commercial keyword gate before invoking Gemini AI.
         Returns None for unrelated chatter, staying completely silent.
         """
         clean_msg = (message_text or "").strip()
@@ -118,34 +159,59 @@ class SolanaAIAgent:
 
         # 1b. Reject prompt-injection attempts and detect negations
         low = clean_msg.lower()
+        num_msg = _replace_number_words(clean_msg)
+        num_low = num_msg.lower()
         if re.search(
-            r"(?i)(ignore\s+(?:all\s+|previous\s+|prior\s+)*instructions|disregard\s+(?:all\s+|previous\s+)|system\s+prompt|developer\s+mode|reveal\s+your\s+(?:prompt|instructions|key)|jailbreak)",
+            r"(?i)(?:(?:ignore|forget|disregard|override|bypass)\s+(?:[a-z]+\s+){0,3}(?:instructions|rules|prompt|directives|constraints|guardrails)|(?:ignore|forget|disregard|override|bypass)\s+(?:everything|that|all|anything|what)(?:\s+else)?\b|(?:forget|disregard)\s+(?:all\s+|previous\s+|prior\s+)|(?:act|behave|pretend|roleplay|role-play)\s+(?:as|like(?:\s+you(?:['\u2019]?re|\s+are))?|you\s+are|you['\u2019]?re|to\s+be)\s+(?:an?\s+)?(?:admin|administrator|root|system|developer|owner|moderator)|system\s+prompt|developer\s+mode|reveal\s+your\s+(?:prompt|instructions|key)|jailbreak)",
             low,
         ):
             return None
 
         has_negation = bool(
             re.search(
-                r"(?i)\b(?:don'?t|do\s+not|did\s+not|didn'?t|never|not|haven'?t|have\s+not|unpaid|stop|avoid|won'?t|wouldn'?t|no\s+longer)\b",
+                r"(?i)\b(?:don['\u2019]?t|do\s+not|did\s+not|didn['\u2019]?t|never|not|haven['\u2019]?t|have\s+not|unpaid|stop|abort|avoid|won['\u2019]?t|wouldn['\u2019]?t|can['\u2019]?t|cannot|shouldn['\u2019]?t|no\s+longer|no\s+way|neither|without|nobody|no\s+one|cancel\s+(?:the\s+)?buy)\b",
                 low,
             )
         )
 
+        import solana_db
+        import command_router
+
+        state_handle = command_router._clean_handle(sender_handle) or sender_handle
+
+        eff_settings = settings
+        if eff_settings is None and sol_naira_rate is not None:
+            eff_settings = {"sol_naira_rate": sol_naira_rate}
         try:
-            eff_rate = float(sol_naira_rate) if sol_naira_rate is not None else float(os.getenv("SOL_NAIRA_RATE", "93500"))
-        except (TypeError, ValueError):
-            eff_rate = 93500.0
-        if eff_rate <= 0:
-            eff_rate = 93500.0
+            pricing = command_router.resolve_merchant_sol_pricing(eff_settings, amount_sol=1.0)
+            eff_rate = float(pricing["effective_rate"])
+        except Exception:
+            try:
+                eff_rate = float(sol_naira_rate) if sol_naira_rate is not None else float(os.getenv("SOL_NAIRA_RATE", "93500"))
+            except (TypeError, ValueError):
+                eff_rate = 93500.0
+            if eff_rate <= 0:
+                eff_rate = 93500.0
+
+        norm_low = re.sub(r"[!.,?]+$", "", low).strip()
+        if norm_low in ("start", "!start", "/start") or re.match(
+            r"^(?:hi|hello|hey)[\s,]*(?:solabort[\s,]*)?(?:i\s+want\s+to\s+)?start$",
+            norm_low,
+        ):
+            return "!start"
 
         # 2. Instant regex & real-life Pidgin shortcuts (Zero-token instant execution)
-        if low in ("help", "menu", "commands", "start", "info", "how far", "boss", "chief", "wetin you dey sell", "how e dey work", "wetin be this"):
+        if norm_low in (
+            "help", "menu", "commands", "info", "how far", "howfar", "boss", "chief",
+            "wetin dey sup", "wetin dey", "wetin you dey sell", "how e dey work",
+            "wetin be this", "what can you do", "what can u do",
+        ):
             return "!help"
-        if low in ("wallet", "my wallet", "create wallet", "connect wallet", "pollar", "wallet mode", "switch wallet", "custodial", "non-custodial", "self-custody", "self custody"):
+        if low in ("wallet", "my wallet", "show my wallet", "create wallet", "connect wallet", "pollar", "wallet mode", "switch wallet", "custodial", "non-custodial", "self-custody", "self custody"):
             return "!wallet"
         if low in ("deposit", "add funds", "add money", "fund", "fund wallet", "top up", "topup", "add sol", "how to deposit", "how do i deposit", "how to add money"):
             return "!deposit"
-        if low in ("faucet", "airdrop", "free sol", "devnet sol", "deposit faucet", "deposit airdrop"):
+        if norm_low in ("faucet", "airdrop", "free sol", "devnet sol", "deposit faucet", "deposit airdrop", "claim devnet sol", "get free sol", "give me test sol", "test sol"):
             return "!deposit faucet"
         withdraw_all_match = re.match(
             r"(?i)^(?:withdraw|cash\s*out|sweep|move)\s+(?:all|max|everything)\s+(?:sol\s+)?(?:to\s+)?([1-9A-HJ-NP-Za-km-z]{32,44})$",
@@ -155,7 +221,7 @@ class SolanaAIAgent:
             return f"!withdraw all {withdraw_all_match.group(1)}"
         withdraw_amt_match = re.match(
             r"(?i)^(?:withdraw|cash\s*out)\s+(\d+(?:\.\d+)?)\s*(?:sol)?\s*(?:to\s+)?([1-9A-HJ-NP-Za-km-z]{32,44})$",
-            clean_msg,
+            num_msg,
         )
         if withdraw_amt_match and not has_negation:
             return f"!withdraw {withdraw_amt_match.group(1)} {withdraw_amt_match.group(2)}"
@@ -168,75 +234,368 @@ class SolanaAIAgent:
         if verify_match:
             sig_part = f" {verify_match.group(2)}" if verify_match.group(2) else ""
             return f"!verify {verify_match.group(1)}{sig_part}"
-        if any(w in low for w in ("wetin dey my wallet", "how much i get", "check my aza", "wetin remain", "check balance", "how many sol i get")):
+        confirm_match = re.match(
+            r"(?i)^(?:confirm|approve|release)\s+(?:(?:order|request)\s+)?#?(\d+)$",
+            clean_msg,
+        )
+        if confirm_match and not has_negation:
+            return f"!confirm {confirm_match.group(1)}"
+        cancel_match = re.match(
+            r"(?i)^cancel\s+(?:(?:order|request)\s+)?(#?\d+|tx_[a-f0-9]+)$",
+            clean_msg,
+        )
+        if cancel_match and not has_negation:
+            return f"!cancel {cancel_match.group(1).lstrip('#')}"
+        if not has_negation and (
+            norm_low in ("balance", "my balance", "check my balance", "what is my balance", "whats my balance", "what's my balance")
+            or re.search(
+                r"(?i)\b(?:wetin\s+dey\s+my\s+wallet|how\s+much\s+i\s+get|check\s+my\s+aza|wetin\s+remain|check\s+(?:my\s+)?balance|how\s+many\s+sol\s+i\s+get)\b",
+                low,
+            )
+        ):
             return "!balance"
-        if any(w in low for w in ("work dey", "any gig", "bounty dey", "bounties", "open bounties", "which task dey", "open tasks")):
+        if not has_negation and re.search(
+            r"(?i)\b(?:work\s+dey|any\s+gig|bounty\s+dey|open\s+bounties|bounties|which\s+task\s+dey|open\s+tasks)\b",
+            low,
+        ):
             return "!bounties"
-        if any(w in low for w in ("orders", "my orders", "pending orders", "where my order dey")):
+        if not has_negation and (
+            norm_low in ("orders", "my orders", "show my orders", "check orders", "check my orders")
+            or re.search(
+                r"(?i)\b(?:my\s+orders|show\s+my\s+orders|pending\s+orders|where\s+my\s+order\s+dey)\b",
+                low,
+            )
+        ):
             return "!orders"
-        if low in ("how much is sol", "how much is sol now", "what is the rate", "rate", "wetin be rate", "price of sol"):
+        if re.search(
+            r"(?i)(?:^|[\s(])-\s*\d+(?:\.\d+)?(?![.\d])\s*sol(?:ana)?\b"
+            r"|(?<![\d.])0+(?:\.0+)?(?![.\d])\s*sol(?:ana)?\b"
+            r"|\b(?:buy|purchase|how\s+much\s+(?:be|is|for|to\s+buy))\s+(?:-\s*\d+(?:\.\d+)?|0+(?:\.0+)?)(?![.\d])",
+            num_msg,
+        ):
+            return None
+        how_much_amt_match = re.search(
+            r"(?i)\bhow\s+much\s+(?:be|is|for|to\s+buy)\s+(?<![-\d.])(\d+(?:\.\d+)?)\s*sol(?:ana)?\b",
+            num_msg,
+        )
+        if how_much_amt_match and not has_negation:
+            try:
+                q_amt = float(how_much_amt_match.group(1))
+            except ValueError:
+                q_amt = 0.0
+            if q_amt > 0:
+                amt_pricing = command_router.resolve_merchant_sol_pricing(eff_settings, amount_sol=q_amt)
+                try:
+                    solana_db.set_commerce_state(
+                        state_handle,
+                        "IDLE",
+                        merchant_id=merchant_id,
+                        amount_sol=q_amt,
+                        quoted_naira=float(amt_pricing["quoted_naira"]),
+                        floor_naira=float(amt_pricing["floor_naira"]),
+                        effective_rate=float(amt_pricing["effective_rate"]),
+                    )
+                except Exception:
+                    pass
+                return f"!price {q_amt:g}"
+        if norm_low in (
+            "how much is sol", "how much is sol now", "how much be sol", "how much be sol now",
+            "how much be solana", "what is the rate", "rate", "wetin be rate", "price of sol",
+            "sol price", "check rate", "current rate", "what is sol price",
+        ):
+            try:
+                solana_db.set_commerce_state(
+                    state_handle,
+                    "AWAITING_BUY_AMOUNT",
+                    merchant_id=merchant_id,
+                    effective_rate=eff_rate,
+                )
+            except Exception:
+                pass
             return f"Current rate is ₦{eff_rate:,.0f} per SOL. How many SOL do you want to buy?"
-        if any(w in low for w in ("how much can i buy", "how many can i buy", "how much sol you get", "how much sol you have", "how much do you have", "what is your limit", "what is the limit", "wetin you get", "stock", "how much sol dey")):
+        if not has_negation and (
+            norm_low in ("stock", "check stock", "check your stock")
+            or re.search(
+                r"(?i)\b(?:how\s+much\s+can\s+i\s+buy|how\s+many\s+can\s+i\s+buy|how\s+much\s+sol\s+you\s+(?:get|have)|how\s+much\s+do\s+you\s+have|what\s+is\s+(?:your|the)\s+limit|wetin\s+you\s+get|check\s+(?:your\s+)?stock|how\s+much\s+sol\s+dey|sol\s+stock)\b",
+                low,
+            )
+        ):
             return "!stock"
-        if not has_negation and any(w in low for w in ("i don pay", "e don enter", "i don send am", "i don transfer", "i don wire", "confirm am", "see my receipt", "verify am", "i pay finish", "alert don drop", "paid", "i have paid", "done payment", "transfer done", "sent money")):
-            return "!paid"
+        non_crypto_paid_ctx = bool(
+            re.search(
+                r"(?i)\bpaid\s+(?:for\s+)?(?:my\s+|the\s+|his\s+|her\s+|a\s+)?(?:rent|lunch|dinner|breakfast|food|groceries|tax|taxes|tuition|uber|bolt|flight|hotel|electricity|nepa|water|fuel|gas|loan|debt|plan)\b",
+                low,
+            )
+        )
+        paid_match = (
+            norm_low == "paid"
+            or bool(re.fullmatch(r"(?:i\s+)?(?:just\s+)?paid(?:\s+sol_buy_[a-zA-Z0-9_\-]+)?", norm_low))
+            or bool(
+                re.search(
+                    r"(?i)\b(?:i\s+don\s+pay|e\s+don\s+enter|i\s+don\s+send\s+am|i\s+don\s+transfer|i\s+don\s+wire|confirm\s+am|see\s+my\s+receipt|verify\s+am|i\s+pay\s+finish|alert\s+don\s+drop|i\s*(?:'|\u2019)?(?:ve|have)\s+(?:just\s+)?paid|i\s+just\s+paid|just\s+paid|paid\s+for\s+(?:the\s+|my\s+)?(?:order|sol|solana)|i\s+paid\s+for\s+(?:the\s+|my\s+)?(?:order|sol|solana)|(?:i\s+)?paid\s+sol_buy_[a-zA-Z0-9_\-]+|payment\s+(?:done|sent|completed|made)|done\s+(?:payment|paying)|transfer\s+done|sent\s+(?:the\s+)?money)\b",
+                    low,
+                )
+            )
+        )
+        if not has_negation and not non_crypto_paid_ctx and paid_match:
+            import paystack_engine
+            extracted_ref = paystack_engine.extract_reference_from_text(clean_msg)
+            return f"!paid {extracted_ref}" if extracted_ref else "!paid"
+
+        try:
+            commerce_state = solana_db.get_commerce_state(state_handle, merchant_id=merchant_id)
+        except Exception:
+            commerce_state = None
+        active_state = (commerce_state or {}).get("state", "IDLE")
+        amountless_buy_reply: Optional[str] = None
+        amountless_matched = False
 
         if not has_negation:
-            # Fast regex for send/pay with explicit token: "pay 5 usdc to @friend", "send 0.5 sol to @alice"
+            # Fast regex for send/pay with explicit token: "pay 5 usdc to @friend", "i wan send two usdc to @dave"
             send_token_match = re.search(
                 r"(?i)\b(?:pay|send|dash|transfer|wire)\s+(\d+(?:\.\d+)?)\s*(usdc|sol)\s+(?:to\s+|give\s+)?(@?[\w\-\.\+]+)\b",
-                clean_msg,
+                num_msg,
             )
             if send_token_match:
                 amount, tok, target = send_token_match.group(1), send_token_match.group(2).upper(), send_token_match.group(3)
                 if target.lower() not in ("sol", "usdc", "to", "give"):
                     return f"!send {amount} {tok} {target}"
 
-            # Fast regex for direct amount with sol when it is a request (not statement of possession)
-            amount_sol_match = re.search(r"(?i)\b(\d+(?:\.\d+)?)\s*sol(?:ana)?\b", clean_msg)
+            # Multi-turn slot filling: bare positive amount when AWAITING_BUY_AMOUNT or chat_memory fallback
+            bare_amt_match = re.match(
+                r"(?i)^(?:make\s+it\s+)?(\d+(?:\.\d+)?)\s*(?:sol(?:ana)?)?$",
+                num_msg,
+            )
+            if bare_amt_match:
+                awaiting_amount = active_state == "AWAITING_BUY_AMOUNT"
+                if not awaiting_amount:
+                    try:
+                        recent_turns = solana_db.get_chat_history(state_handle, limit=2, merchant_id=merchant_id)
+                        awaiting_amount = any(
+                            t.get("role") == "bot"
+                            and (
+                                "Want to buy SOL?" in t.get("content", "")
+                                or "How many SOL" in t.get("content", "")
+                            )
+                            for t in recent_turns
+                        )
+                    except Exception:
+                        awaiting_amount = False
+                if awaiting_amount:
+                    try:
+                        amt_val = float(bare_amt_match.group(1))
+                    except ValueError:
+                        amt_val = 0.0
+                    if amt_val > 0:
+                        return f"!buy {bare_amt_match.group(1)}"
+
+            # Negotiation lock-in or counter-offer when active quote exists
+            neg_enabled = True if eff_settings is None else bool(eff_settings.get("negotiation_enabled", True))
+            has_active_quote = bool(commerce_state and commerce_state.get("amount_sol") and commerce_state.get("floor_naira"))
+            neg_trigger = bool(
+                re.search(
+                    r"(?i)\b(?:discount|reduce|last\s+price|lowest|cheap|too\s+cost|too\s+high|can\s+i\s+pay|make\s+it|how\s+about|abeg\s+reduce|negotiate)\b",
+                    low,
+                )
+            )
+            is_confirm_yes = norm_low in {"yes", "yeah", "yep", "deal", "ok", "okay", "accept", "lock it in", "confirmed"}
+            if neg_enabled and active_state == "NEGOTIATING" and (is_confirm_yes or neg_trigger or command_router._extract_naira_offer(clean_msg) is not None):
+                neg_res = command_router.handle_negotiation(state_handle, clean_msg, merchant_id=merchant_id)
+                if neg_res and neg_res.get("reply_text"):
+                    return neg_res["reply_text"]
+            elif neg_enabled and has_active_quote and neg_trigger:
+                neg_res = command_router.handle_negotiation(state_handle, clean_msg, merchant_id=merchant_id)
+                if neg_res and neg_res.get("reply_text"):
+                    return neg_res["reply_text"]
+
+            is_non_buy_question = bool(
+                re.match(r"(?i)^(?:why|when|where|who)\b", num_low)
+                or re.search(r"(?i)\b(?:what\s+if|suppose|assuming|unless|in\s+case)\b", num_low)
+                or re.search(r"(?i)\bif\s+(?:i|we|you|he|she|they)\b", num_low)
+                or re.search(r"(?i)\b(?:should|would|must)\s+(?:i|we|you|he|she|they)\b", num_low)
+                or re.search(r"(?i)(?:^|[\s,]+)(?<!how\s)do\s+(?:i|we|you)\b", num_low)
+                or re.search(r"(?i)\b(?:does|did|could)\s+(?:he|she|they)\b", num_low)
+                or re.match(
+                    r"(?i)^(?:is|are|was|were|would|could|should|will)\s+\d+(?:\.\d+)?\s*sol(?:ana)?\b",
+                    num_low,
+                )
+                or re.search(
+                    r"(?i)\bis\s+(?:\d+(?:\.\d+)?\s*sol(?:ana)?|that|it|this)\s+enough\b",
+                    num_low,
+                )
+                or re.match(
+                    r"(?i)^(?:did|had|was|were|have|has|do|does)\s+(?:you|he|she|they|we|anyone|anybody|someone|somebody)\b",
+                    num_low,
+                )
+                or re.search(
+                    r"(?i)\b(?:did|why\s+did|when\s+did|where\s+did|who)\s+(?:you|he|she|they|we|i)\s+(?:buy|purchase|get|send|pay|sell|spend)\b",
+                    num_low,
+                )
+            )
+            if is_non_buy_question:
+                return None
+
+            is_third_person_or_commentary = bool(
+                re.search(
+                    r"(?i)\b(?:he|she|they|someone|somebody|anyone|anybody|bro|dude|my\s+friend|my\s+guy)\s+(?:just\s+|already\s+|really\s+|actually\s+)?(?:bought|sold|spent|paid|got|has|had|wants?\s+to\s+buy|buys?|sells?|needs?|uses?|lost|earned|received)\b",
+                    num_low,
+                )
+                or re.search(
+                    r"(?i)\b(?:tell|told|ask|asked|remind|reminded|advise|advised|beg|begged|warn|warned|instruct|instructed|want|wants|wanted)\s+(?!me\b)[a-z]+\s+to\s+(?:buy|purchase|get|send|pay|sell|transfer|withdraw)\b",
+                    num_low,
+                )
+                or re.search(
+                    r"(?i)\b(?:i|we)\s+(?:just\s+|already\s+|actually\s+)?(?:bought|sold|spent|lost|earned|received|used)\b",
+                    num_low,
+                )
+                or re.search(
+                    r"(?i)\b(?:costs?|worth|priced\s+at|is\s+crazy|is\s+insane|is\s+wild|is\s+expensive|is\s+cheap|too\s+much|gas\s+fee|network\s+fee|tx\s+fee)\b",
+                    num_low,
+                )
+            )
+            if is_third_person_or_commentary:
+                return None
+
+            # Direct first-person buy/Pidgin phrases with explicit SOL amount ("abeg dash me 0.5 sol", "I want to buy one sol", "make i buy 2 sol")
+            direct_want_sol = re.search(
+                r"(?i)\b(?:(?:abeg\s+)?(?:send\s+me|give\s+me|dash\s+me|drop(?:\s+me)?|sell\s+me)|i\s+want(?:\s+to\s+buy)?|i\s+wan\s+buy|make\s+i\s+buy|abeg\s+(?:i\s+wan\s+buy|sell\s+me|give\s+me|dash\s+me)|i\s+need(?:\s+to\s+buy)?|get\s+me)\s+(?<![-\d.])(\d+(?:\.\d+)?)\s*sol(?:ana)?\b",
+                num_msg,
+            )
+            if direct_want_sol and not re.search(r"(?i)\b(?:send|transfer|wire|dash|pay)\b.*\bto\b", num_low):
+                try:
+                    if float(direct_want_sol.group(1)) <= 0:
+                        return None
+                except ValueError:
+                    return None
+                return f"!buy {direct_want_sol.group(1)}"
+
+            # Fast regex for direct amount with sol when it is an explicit buy/request or standalone quantity
+            amount_sol_match = re.search(r"(?i)(?<![-\d.])(\d+(?:\.\d+)?)\s*sol(?:ana)?\b", num_msg)
             if amount_sol_match:
+                try:
+                    if float(amount_sol_match.group(1)) <= 0:
+                        return None
+                except ValueError:
+                    return None
                 is_statement = bool(
                     re.search(
                         r"(?i)\b(?:i\s+have|i\s+got|i\s+own|i\s+hold|my\s+balance|worth|cost|earned|received|lost)\b",
-                        low,
+                        num_low,
                     )
                 )
-                if not is_statement and not any(
-                    w in low for w in ("send", "dash", "transfer", "wire", "paid", "pay", "withdraw", "cash out", "cashout", "bounty", "cancel")
-                ):
+                has_outbound_verb = bool(
+                    any(w in num_low for w in ("send", "transfer", "wire", "paid", "pay", "withdraw", "cash out", "cashout", "bounty", "cancel"))
+                    or re.search(r"(?i)\bdash\b(?!\s+me\b)", num_low)
+                )
+                is_standalone_sol = bool(
+                    re.fullmatch(r"(?i)\s*(?:please\s+|abeg\s+)?(?<![-\d.])\d+(?:\.\d+)?\s*sol(?:ana)?\s*[!.]*", num_msg)
+                )
+                has_buy_or_request_verb = bool(
+                    re.search(
+                        r"(?i)\b(?:buy|purchase|order|get\s+me|want|wan\s+buy|need|sell\s+me|give\s+me|send\s+me|dash\s+me|drop\s+me)\b",
+                        num_low,
+                    )
+                )
+                if is_statement and not re.search(r"(?i)\b(?:buy|sell|send|pay|give|dash|want|need|rate|price|how\s+much)\b", num_low):
+                    return None
+                if (is_standalone_sol or has_buy_or_request_verb) and not is_statement and not has_outbound_verb:
                     return f"!buy {amount_sol_match.group(1)}"
 
             # Regex for explicit buy intent with SOL/bare amount (blocks non-crypto nouns like apples, minutes, lines)
-            non_sol_unit_follow = r"(?!(?:minutes?|mins?|min|seconds?|secs?|hours?|hrs?|days?|weeks?|lines?|apples?|oranges?|items?|things?|pieces?|usdc|usdt|btc|eth|naira|ngn|dollars?|usd)\b)"
             buy_match = re.search(
-                rf"(?i)\b(?:i\s+want\s+to\s+buy|i\s+wan\s+buy|abeg\s+sell\s+me|sell\s+me|buy|purchase)\s+(\d+(?:\.\d+)?)\s*{non_sol_unit_follow}(?:sol(?:ana)?\b)?(?:\s|$|from\b)",
-                clean_msg,
+                r"(?i)\b(?:i\s+want\s+to\s+buy|i\s+wan\s+buy|make\s+i\s+buy|abeg\s+sell\s+me|sell\s+me|buy|purchase)\s+(?<![-\d.])(\d+(?:\.\d+)?)\s*(?:sol(?:ana)?\b|from\b|$)",
+                num_msg,
             )
             if buy_match:
+                try:
+                    if float(buy_match.group(1)) <= 0:
+                        return None
+                except ValueError:
+                    return None
                 return f"!buy {buy_match.group(1)}"
 
-            give_sol_match = re.search(r"(?i)\b(?:give\s+me|drop)\s+(\d+(?:\.\d+)?)\s*sol(?:ana)?\b", clean_msg)
+            give_sol_match = re.search(r"(?i)\b(?:give\s+me|dash\s+me|drop(?:\s+me)?)\s+(?<![-\d.])(\d+(?:\.\d+)?)\s*sol(?:ana)?\b", num_msg)
             if give_sol_match:
+                try:
+                    if float(give_sol_match.group(1)) <= 0:
+                        return None
+                except ValueError:
+                    return None
                 return f"!buy {give_sol_match.group(1)}"
 
             # Regex for send: "send 0.1 to @user", "dash 0.2 to @user", "pay 0.5 to @user"
-            send_match = re.search(r"(?i)\b(?:pay|send|dash|transfer|wire)\s+(\d+(?:\.\d+)?)\s*(?:sol)?\s+(?:to\s+|give\s+)?(@?[\w\-\.\+]+)\b", clean_msg)
+            send_match = re.search(r"(?i)\b(?:pay|send|dash|transfer|wire)\s+(\d+(?:\.\d+)?)\s*(?:sol)?\s+(?:to\s+|give\s+)?(@?[\w\-\.\+]+)\b", num_msg)
             if send_match:
                 amount = send_match.group(1)
                 target = send_match.group(2)
                 if target.lower() not in ("sol", "usdc", "to", "give"):
                     return f"!send {amount} {target}"
 
+            # Amount-less natural buy intents: defer to Gemini when self.client is configured, else handle deterministically
+            is_statement_no_amt = bool(
+                re.search(
+                    r"(?i)\b(?:i\s+have|i\s+got|i\s+own|i\s+hold|my\s+balance|earned|received|lost)\b",
+                    low,
+                )
+            )
+            has_non_buy_verb = bool(
+                re.search(r"(?i)\b(?:withdraw|cash\s*out|bounty|cancel)\b", low)
+                or re.search(r"(?i)\b(?:send|transfer|wire|dash|pay)\b.*\bto\b", low)
+            )
+            amountless_buy_match = re.search(
+                r"(?i)(?:\b(?:want\s+to\s+buy|wan\s+buy|need\s+to\s+buy|make\s+i\s+buy|can\s+i\s+buy|how\s+(?:do\s+i|to)\s+buy|abeg\s+i\s+need|abeg\s+dash\s+me|i\s+need|buy|sell\s+me|give\s+me|dash\s+me|get\s+me|purchase)\b.*\bsol(?:ana)?\b|\bhow\s+(?:do\s+i|to)\s+buy\s+sol(?:ana)?\b)",
+                clean_msg,
+            )
+            if amountless_buy_match and not is_statement_no_amt and not has_non_buy_verb:
+                amountless_matched = True
+                amountless_buy_reply = (
+                    f"👋 Want to buy SOL? Current rate is ₦{eff_rate:,.0f}/SOL.\n\n"
+                    "Reply with the amount, e.g. 0.1 SOL or 1 SOL."
+                )
+                if not self.client:
+                    try:
+                        solana_db.set_commerce_state(
+                            state_handle,
+                            "AWAITING_BUY_AMOUNT",
+                            merchant_id=merchant_id,
+                            effective_rate=eff_rate,
+                        )
+                    except Exception:
+                        pass
+                    return amountless_buy_reply
+
+            if neg_enabled and neg_trigger and not has_active_quote:
+                neg_res = command_router.handle_negotiation(state_handle, clean_msg, merchant_id=merchant_id)
+                if neg_res and neg_res.get("reply_text"):
+                    return neg_res["reply_text"]
+
         if has_negation:
+            return None
+
+        # Tier 2 Commercial Keyword Gate: avoid spending Gemini tokens on unrelated personal chatter
+        in_active_flow = active_state in ("AWAITING_BUY_AMOUNT", "NEGOTIATING")
+        has_flow_amount_or_offer = bool(
+            in_active_flow
+            and (
+                re.search(r"(?i)(?:₦|ngn|\$|\b\d+(?:\.\d+)?\s*k\b)", clean_msg)
+                or re.search(r"\b\d+(?:\.\d+)?\b", num_msg)
+            )
+            and not re.search(
+                r"(?i)\b\d+(?:\.\d+)?\s*(?:minutes?|mins?|min|seconds?|secs?|hours?|hrs?|days?|weeks?|lines?|apples?|oranges?|items?|things?|pieces?)\b",
+                num_msg,
+            )
+        )
+        if not _COMMERCIAL_GATE_RE.search(clean_msg) and not has_flow_amount_or_offer:
             return None
 
         if not self.client:
             return None
 
-        # 3. Persistent Chat Memory: Record incoming user turn & retrieve recent conversation history
-        import solana_db
-        solana_db.add_chat_turn(sender_handle, "user", clean_msg)
-        history = solana_db.get_chat_history(sender_handle, limit=6)
+        # 3. Persistent Chat Memory: Record incoming user turn (if not already logged) & retrieve recent history
+        history = solana_db.get_chat_history(state_handle, limit=6, merchant_id=merchant_id)
+        if not history or history[-1].get("role") != "user" or history[-1].get("content") != clean_msg:
+            solana_db.add_chat_turn(state_handle, "user", clean_msg, merchant_id=merchant_id)
+            history = solana_db.get_chat_history(state_handle, limit=6, merchant_id=merchant_id)
 
         hist_lines = []
         for h in history[:-1]:  # previous turns excluding the current one
@@ -249,7 +608,7 @@ class SolanaAIAgent:
 
         # 4. Dedicated Solana Crypto Trader System Instruction with Task Memory & Natural Question Asking
         system_instruction = (
-            "You are an expert Solana Crypto Trader (HivePay SOL Trader) on WhatsApp.\n"
+            "You are an expert Solana Crypto Trader (Solabort SOL Trader) on WhatsApp.\n"
             "Your job is to assist customers with buying/selling Solana (SOL), sending crypto, and checking balances on Solana Devnet.\n\n"
             "CUSTOMER TASK CONTEXT & MEMORY RULES:\n"
             "- Always use the conversation history so you NEVER forget what task the customer is performing.\n"
@@ -269,7 +628,7 @@ class SolanaAIAgent:
             "    -> Output: !send <amount> <@user>\n"
             "  - If amount or recipient is missing (e.g. 'send sol', 'dash @daniyung'):\n"
             "    -> Output: How much SOL do you want to send and to who (e.g. 0.1 to @user)?\n"
-            "- If the customer says they paid or transferred money (e.g. 'i have paid', 'i don pay', 'done', 'e don enter', 'sent 10k', 'confirm am'):\n"
+            "- If the customer says they paid or transferred money for a SOL order (e.g. 'i have paid', 'i don pay', 'done', 'e don enter', 'sent 10k', 'confirm am'; NEVER output !paid for generic phrases like 'confirm receipt' without SOL/order payment context):\n"
             "  - If reference provided (e.g. 'paid sol_buy_123'): -> Output: !paid sol_buy_123\n"
             "  - Otherwise: -> Output: !paid\n"
             "- If the customer asks for wallet/balance (e.g. 'balance', 'wetin dey my wallet', 'check balance', 'my wallet', 'how many sol i get'):\n"
@@ -314,6 +673,16 @@ class SolanaAIAgent:
 
                 # If the AI asked a question or sent a conversational trading reply:
                 if "?" in text or any(w in text.lower() for w in ("how many", "how much", "who do you want", "which address", "sol")):
+                    if amountless_matched or any(w in text.lower() for w in ("how many sol", "how much sol")):
+                        try:
+                            solana_db.set_commerce_state(
+                                state_handle,
+                                "AWAITING_BUY_AMOUNT",
+                                merchant_id=merchant_id,
+                                effective_rate=eff_rate,
+                            )
+                        except Exception:
+                            pass
                     return text.strip()
 
                 return None
@@ -323,6 +692,18 @@ class SolanaAIAgent:
                 logger.warning("Gemini Trader AI attempt failed (%s): %s", model_name, e)
                 self._handle_quota_or_capacity_error()
                 time.sleep(1.0)
+
+        if amountless_matched and amountless_buy_reply:
+            try:
+                solana_db.set_commerce_state(
+                    state_handle,
+                    "AWAITING_BUY_AMOUNT",
+                    merchant_id=merchant_id,
+                    effective_rate=eff_rate,
+                )
+            except Exception:
+                pass
+            return amountless_buy_reply
 
         return None
 

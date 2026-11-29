@@ -1,6 +1,6 @@
-# HivePay Design System
+# Solabort Design System
 
-Production UI specification for the HivePay Web Portal (`portal.html`, `static/portal.css`, `static/portal.js`, `static/tailwind.min.css`). This file prevents regressions into generic "AI slop" patterns.
+Production UI specification for the Solabort Web Portal (`portal.html`, `static/portal.css`, `static/portal.js`, `static/tailwind.min.css`). This file prevents regressions into generic "AI slop" patterns.
 
 ## 1. Design Anchors
 - **Linear:** Deep neutral obsidian/zinc surfaces (`#09090b` canvas, `#0c0c0f` navigation rail, `#111114` cards), crisp `1px` specular top inner highlight in dark mode, `248px` full-height left navigation rail.

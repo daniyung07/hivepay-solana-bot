@@ -12,6 +12,7 @@ import json
 import logging
 import math
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -494,6 +495,7 @@ def init_db(db_path: Optional[str] = None) -> None:
             for alter_sql in (
                 "ALTER TABLE merchant_subscriptions ADD COLUMN merchant_email TEXT;",
                 "ALTER TABLE merchant_subscriptions ADD COLUMN wallet_type TEXT NOT NULL DEFAULT 'non_custodial';",
+                "ALTER TABLE merchant_subscriptions ADD COLUMN token_code TEXT DEFAULT '';",
             ):
                 try:
                     conn.execute(alter_sql)
@@ -514,6 +516,7 @@ def init_db(db_path: Optional[str] = None) -> None:
                     terms_accepted INTEGER NOT NULL DEFAULT 0,
                     terms_accepted_at TEXT,
                     phone_verified INTEGER NOT NULL DEFAULT 0,
+                    password_set INTEGER NOT NULL DEFAULT 1,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -529,6 +532,8 @@ def init_db(db_path: Optional[str] = None) -> None:
                 "ALTER TABLE merchant_accounts ADD COLUMN saved_custodial_secret TEXT;",
                 "ALTER TABLE merchant_accounts ADD COLUMN google_sub TEXT;",
                 "ALTER TABLE merchant_accounts ADD COLUMN auth_provider TEXT NOT NULL DEFAULT 'password';",
+                "ALTER TABLE merchant_accounts ADD COLUMN wallet_login_pubkey TEXT DEFAULT '';",
+                "ALTER TABLE merchant_accounts ADD COLUMN password_set INTEGER NOT NULL DEFAULT 1;",
             ):
                 try:
                     conn.execute(alter_sql)
@@ -538,6 +543,7 @@ def init_db(db_path: Optional[str] = None) -> None:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_merchants_email ON merchant_accounts(email);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_merchants_phone ON merchant_accounts(phone);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_merchants_google_sub ON merchant_accounts(google_sub);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_merchants_wallet_login ON merchant_accounts(wallet_login_pubkey);")
 
             conn.execute(
                 """
@@ -569,7 +575,7 @@ def init_db(db_path: Optional[str] = None) -> None:
                     allow_self_commands INTEGER NOT NULL DEFAULT 1,
                     enable_welcome_drip INTEGER NOT NULL DEFAULT 1,
                     allowed_wallet_modes TEXT NOT NULL DEFAULT 'both',
-                    bot_display_name TEXT NOT NULL DEFAULT 'HivePay',
+                    bot_display_name TEXT NOT NULL DEFAULT 'Solabort',
                     has_paystack_account INTEGER NOT NULL DEFAULT 0,
                     payment_routing_mode TEXT NOT NULL DEFAULT 'own_opay_manual',
                     payout_bank_name TEXT NOT NULL DEFAULT '',
@@ -582,6 +588,7 @@ def init_db(db_path: Optional[str] = None) -> None:
                     whatsapp_engine TEXT NOT NULL DEFAULT 'baileys',
                     enable_chrome_notifications INTEGER NOT NULL DEFAULT 1,
                     prefer_chrome_over_whatsapp_sign INTEGER NOT NULL DEFAULT 1,
+                    notify_all_incoming_chats INTEGER NOT NULL DEFAULT 0,
                     updated_at TEXT NOT NULL,
                     FOREIGN KEY (merchant_id) REFERENCES merchant_accounts(id) ON DELETE CASCADE
                 );
@@ -603,6 +610,13 @@ def init_db(db_path: Optional[str] = None) -> None:
                 ("playground_tested", "INTEGER NOT NULL DEFAULT 0"),
                 ("wa_ever_connected", "INTEGER NOT NULL DEFAULT 0"),
                 ("whatsapp_engine", "TEXT NOT NULL DEFAULT 'baileys'"),
+                ("base_usd_ngn_rate", "REAL NOT NULL DEFAULT 1600.0"),
+                ("merchant_profit_margin_naira", "REAL NOT NULL DEFAULT 50.0"),
+                ("min_negotiation_margin_naira", "REAL NOT NULL DEFAULT 20.0"),
+                ("enable_chrome_notifications", "INTEGER NOT NULL DEFAULT 1"),
+                ("prefer_chrome_over_whatsapp_sign", "INTEGER NOT NULL DEFAULT 1"),
+                ("notify_all_incoming_chats", "INTEGER NOT NULL DEFAULT 0"),
+                ("negotiation_enabled", "INTEGER NOT NULL DEFAULT 1"),
             ):
                 if col_name not in ms_cols:
                     conn.execute(f"ALTER TABLE merchant_settings ADD COLUMN {col_name} {col_def};")
@@ -624,6 +638,7 @@ def init_db(db_path: Optional[str] = None) -> None:
                     state_file TEXT NOT NULL,
                     qr_file TEXT NOT NULL,
                     bound_phone TEXT NOT NULL,
+                    connected_phone TEXT NOT NULL DEFAULT '',
                     bound_email TEXT NOT NULL,
                     bound_wallet TEXT NOT NULL DEFAULT '',
                     wallet_type TEXT NOT NULL DEFAULT 'non_custodial',
@@ -633,6 +648,22 @@ def init_db(db_path: Optional[str] = None) -> None:
                     connected_at TEXT,
                     updated_at TEXT NOT NULL,
                     FOREIGN KEY (merchant_id) REFERENCES merchant_accounts(id) ON DELETE CASCADE
+                );
+                """
+            )
+
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS commerce_conversation_state (
+                    handle TEXT NOT NULL,
+                    merchant_id INTEGER NOT NULL DEFAULT 0,
+                    state TEXT NOT NULL DEFAULT 'IDLE',
+                    amount_sol REAL,
+                    quoted_naira REAL,
+                    floor_naira REAL,
+                    effective_rate REAL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (handle, merchant_id)
                 );
                 """
             )
@@ -794,6 +825,7 @@ def init_db(db_path: Optional[str] = None) -> None:
                 ("merchant_settings", "enable_chrome_notifications", "INTEGER NOT NULL DEFAULT 1"),
                 ("merchant_settings", "prefer_chrome_over_whatsapp_sign", "INTEGER NOT NULL DEFAULT 1"),
                 ("chat_memory", "merchant_id", "INTEGER"),
+                ("whatsapp_sessions", "connected_phone", "TEXT NOT NULL DEFAULT ''"),
             ):
                 existing_cols = {
                     r["name"] for r in conn.execute(f"PRAGMA table_info({tbl_name});").fetchall()
@@ -2584,25 +2616,43 @@ def add_chat_turn(
                 conn.close()
 
 
-def get_chat_history(handle: str, limit: int = 10, db_path: Optional[str] = None) -> List[Dict[str, str]]:
+def get_chat_history(
+    handle: str,
+    limit: int = 10,
+    db_path: Optional[str] = None,
+    merchant_id: Optional[int] = None,
+) -> List[Dict[str, str]]:
     """Retrieve recent conversation turns for a given user in chronological order."""
     if not handle:
         return []
     norm_handle = _normalize_handle(handle)
+    alt_handle = norm_handle[1:] if norm_handle.startswith("@") else f"@{norm_handle}"
     with _DB_LOCK:
         conn: Optional[sqlite3.Connection] = None
         try:
             conn = _get_connection(db_path)
-            rows = conn.execute(
-                """
-                SELECT role, content, created_at
-                FROM chat_memory
-                WHERE handle = ?
-                ORDER BY id DESC
-                LIMIT ?;
-                """,
-                (norm_handle, limit),
-            ).fetchall()
+            if merchant_id is not None:
+                rows = conn.execute(
+                    """
+                    SELECT role, content, created_at
+                    FROM chat_memory
+                    WHERE handle IN (?, ?) AND (merchant_id = ? OR merchant_id IS NULL)
+                    ORDER BY id DESC
+                    LIMIT ?;
+                    """,
+                    (norm_handle, alt_handle, int(merchant_id), limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT role, content, created_at
+                    FROM chat_memory
+                    WHERE handle IN (?, ?)
+                    ORDER BY id DESC
+                    LIMIT ?;
+                    """,
+                    (norm_handle, alt_handle, limit),
+                ).fetchall()
             # Reverse to chronological order (oldest first, newest last)
             history = [{"role": r["role"], "content": r["content"], "created_at": r["created_at"]} for r in reversed(rows)]
             return history
@@ -2630,6 +2680,154 @@ def clear_chat_history(handle: str, db_path: Optional[str] = None) -> None:
             if conn:
                 conn.execute("ROLLBACK;")
             logger.warning("Failed to clear chat memory for %s: %s", handle, exc)
+        finally:
+            if conn:
+                conn.close()
+
+
+def get_commerce_state(
+    handle: str,
+    merchant_id: Optional[int] = None,
+    ttl_seconds: int = 3600,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Fetch per-buyer/per-merchant conversational commerce state (`IDLE` | `AWAITING_BUY_AMOUNT` | `NEGOTIATING`)."""
+    if not handle:
+        return None
+    norm_handle = _wallet_table_handle(handle)
+    alt_handle = norm_handle[1:] if norm_handle.startswith("@") else f"@{norm_handle}"
+    eff_mid = int(merchant_id) if merchant_id is not None else 0
+    conn: Optional[sqlite3.Connection] = None
+    try:
+        conn = _get_connection(db_path)
+        row = conn.execute(
+            """
+            SELECT handle, merchant_id, state, amount_sol, quoted_naira, floor_naira, effective_rate, updated_at
+            FROM commerce_conversation_state
+            WHERE handle IN (?, ?) AND merchant_id = ?
+            ORDER BY updated_at DESC
+            LIMIT 1;
+            """,
+            (norm_handle, alt_handle, eff_mid),
+        ).fetchone()
+        if not row:
+            return None
+        if ttl_seconds > 0 and row["updated_at"]:
+            try:
+                upd = datetime.fromisoformat(str(row["updated_at"]).replace("Z", "+00:00"))
+                if upd.tzinfo is None:
+                    upd = upd.replace(tzinfo=timezone.utc)
+                if (datetime.now(timezone.utc) - upd).total_seconds() > ttl_seconds:
+                    return None
+            except Exception:
+                pass
+        return {
+            "handle": row["handle"],
+            "merchant_id": int(row["merchant_id"]),
+            "state": (row["state"] or "IDLE").upper(),
+            "amount_sol": float(row["amount_sol"]) if row["amount_sol"] is not None else None,
+            "quoted_naira": float(row["quoted_naira"]) if row["quoted_naira"] is not None else None,
+            "floor_naira": float(row["floor_naira"]) if row["floor_naira"] is not None else None,
+            "effective_rate": float(row["effective_rate"]) if row["effective_rate"] is not None else None,
+            "updated_at": row["updated_at"],
+        }
+    except Exception as exc:
+        logger.debug("Commerce state read failed for %s: %s", handle, exc)
+        return None
+    finally:
+        if conn:
+            conn.close()
+
+
+def set_commerce_state(
+    handle: str,
+    state: str,
+    merchant_id: Optional[int] = None,
+    amount_sol: Optional[float] = None,
+    quoted_naira: Optional[float] = None,
+    floor_naira: Optional[float] = None,
+    effective_rate: Optional[float] = None,
+    db_path: Optional[str] = None,
+) -> None:
+    """Persist per-buyer/per-merchant conversational commerce state."""
+    if not handle:
+        return
+    norm_handle = _wallet_table_handle(handle)
+    alt_handle = norm_handle[1:] if norm_handle.startswith("@") else f"@{norm_handle}"
+    eff_mid = int(merchant_id) if merchant_id is not None else 0
+    clean_state = (state or "IDLE").strip().upper()
+    if clean_state not in ("IDLE", "AWAITING_BUY_AMOUNT", "NEGOTIATING"):
+        clean_state = "IDLE"
+    now_iso = _utc_now_iso()
+    with _DB_LOCK:
+        conn: Optional[sqlite3.Connection] = None
+        try:
+            conn = _get_connection(db_path)
+            conn.execute("BEGIN IMMEDIATE;")
+            if alt_handle != norm_handle:
+                conn.execute(
+                    "DELETE FROM commerce_conversation_state WHERE handle = ? AND merchant_id = ?;",
+                    (alt_handle, eff_mid),
+                )
+            conn.execute(
+                """
+                INSERT INTO commerce_conversation_state (
+                    handle, merchant_id, state, amount_sol, quoted_naira, floor_naira, effective_rate, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(handle, merchant_id) DO UPDATE SET
+                    state = excluded.state,
+                    amount_sol = excluded.amount_sol,
+                    quoted_naira = excluded.quoted_naira,
+                    floor_naira = excluded.floor_naira,
+                    effective_rate = excluded.effective_rate,
+                    updated_at = excluded.updated_at;
+                """,
+                (
+                    norm_handle,
+                    eff_mid,
+                    clean_state,
+                    float(amount_sol) if amount_sol is not None else None,
+                    float(quoted_naira) if quoted_naira is not None else None,
+                    float(floor_naira) if floor_naira is not None else None,
+                    float(effective_rate) if effective_rate is not None else None,
+                    now_iso,
+                ),
+            )
+            conn.execute("COMMIT;")
+        except Exception as exc:
+            if conn:
+                conn.execute("ROLLBACK;")
+            logger.warning("Failed saving commerce state for %s: %s", handle, exc)
+        finally:
+            if conn:
+                conn.close()
+
+
+def clear_commerce_state(
+    handle: str,
+    merchant_id: Optional[int] = None,
+    db_path: Optional[str] = None,
+) -> None:
+    """Reset conversational commerce state for a buyer."""
+    if not handle:
+        return
+    norm_handle = _wallet_table_handle(handle)
+    alt_handle = norm_handle[1:] if norm_handle.startswith("@") else f"@{norm_handle}"
+    eff_mid = int(merchant_id) if merchant_id is not None else 0
+    with _DB_LOCK:
+        conn: Optional[sqlite3.Connection] = None
+        try:
+            conn = _get_connection(db_path)
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute(
+                "DELETE FROM commerce_conversation_state WHERE handle IN (?, ?) AND merchant_id = ?;",
+                (norm_handle, alt_handle, eff_mid),
+            )
+            conn.execute("COMMIT;")
+        except Exception as exc:
+            if conn:
+                conn.execute("ROLLBACK;")
+            logger.debug("Failed clearing commerce state for %s: %s", handle, exc)
         finally:
             if conn:
                 conn.close()
@@ -2805,9 +3003,31 @@ def redeem_license_token(
                 raise SolanaDBError(f"Token '{actual_code}' could not be redeemed.")
             code = actual_code
 
-            # 3. Calculate subscription end date
+            # 3. Calculate subscription end date (never downgrade/shorten an active subscription)
             from datetime import timedelta
-            end_dt = now + timedelta(days=plan_days)
+            existing_sub = conn.execute(
+                """
+                SELECT plan_days, subscription_start, subscription_end, is_active
+                FROM merchant_subscriptions
+                WHERE phone_handle = ?;
+                """,
+                (norm_phone,),
+            ).fetchone()
+            base_dt = now
+            start_iso = now_iso
+            effective_plan_days = plan_days
+            if existing_sub and int(existing_sub["is_active"] or 0) == 1 and existing_sub["subscription_end"]:
+                try:
+                    existing_end = datetime.fromisoformat(existing_sub["subscription_end"])
+                    if existing_end.tzinfo is None:
+                        existing_end = existing_end.replace(tzinfo=timezone.utc)
+                    if existing_end > now:
+                        base_dt = existing_end
+                        start_iso = existing_sub["subscription_start"] or now_iso
+                        effective_plan_days = max(int(existing_sub["plan_days"] or 0), plan_days)
+                except Exception:
+                    pass
+            end_dt = base_dt + timedelta(days=plan_days)
             end_iso = end_dt.isoformat()
 
             # 4. Upsert merchant subscription (binding phone, email & wallet_type)
@@ -2815,8 +3035,8 @@ def redeem_license_token(
                 """
                 INSERT INTO merchant_subscriptions (
                     phone_handle, pasted_wallet_pubkey, plan_days,
-                    subscription_start, subscription_end, is_active, merchant_email, wallet_type
-                ) VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+                    subscription_start, subscription_end, is_active, merchant_email, wallet_type, token_code
+                ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
                 ON CONFLICT(phone_handle) DO UPDATE SET
                     pasted_wallet_pubkey = excluded.pasted_wallet_pubkey,
                     plan_days = excluded.plan_days,
@@ -2824,9 +3044,10 @@ def redeem_license_token(
                     subscription_end = excluded.subscription_end,
                     is_active = 1,
                     merchant_email = COALESCE(excluded.merchant_email, merchant_subscriptions.merchant_email),
-                    wallet_type = excluded.wallet_type;
+                    wallet_type = excluded.wallet_type,
+                    token_code = excluded.token_code;
                 """,
-                (norm_phone, wallet, plan_days, now_iso, end_iso, email_clean, clean_wtype),
+                (norm_phone, wallet, effective_plan_days, start_iso, end_iso, email_clean, clean_wtype, code),
             )
 
             # 5. Also sync wallet & wallet_type to merchant account
@@ -2842,8 +3063,8 @@ def redeem_license_token(
                 "merchant_email": email_clean,
                 "wallet": wallet,
                 "wallet_type": clean_wtype,
-                "plan_days": plan_days,
-                "subscription_start": now_iso,
+                "plan_days": effective_plan_days,
+                "subscription_start": start_iso,
                 "subscription_end": end_iso,
                 "is_active": True,
             }
@@ -2869,7 +3090,7 @@ def get_subscription(phone_handle: str, db_path: Optional[str] = None) -> Option
         row = conn.execute(
             """
             SELECT phone_handle, pasted_wallet_pubkey, plan_days,
-                   subscription_start, subscription_end, is_active, wallet_type
+                   subscription_start, subscription_end, is_active, wallet_type, token_code
             FROM merchant_subscriptions
             WHERE phone_handle = ?;
             """,
@@ -2879,10 +3100,28 @@ def get_subscription(phone_handle: str, db_path: Optional[str] = None) -> Option
         if not row:
             return None
 
+        tok_code = (row["token_code"] or "").strip() if "token_code" in row.keys() else ""
+        if not tok_code:
+            tok_row = conn.execute(
+                """
+                SELECT token_code FROM license_tokens
+                WHERE redeemed_by_phone = ? AND status = 'REDEEMED'
+                ORDER BY redeemed_at DESC
+                LIMIT 1;
+                """,
+                (norm_phone,),
+            ).fetchone()
+            if tok_row:
+                tok_code = (tok_row["token_code"] or "").strip()
+
         # Check if subscription has expired
         end_dt = datetime.fromisoformat(row["subscription_end"])
+        if end_dt.tzinfo is None:
+            end_dt = end_dt.replace(tzinfo=timezone.utc)
         now_dt = datetime.now(timezone.utc)
-        days_left = max(0, (end_dt - now_dt).days)
+        rem_secs = max(0, int((end_dt - now_dt).total_seconds()))
+        days_left = int(math.ceil(rem_secs / 86400)) if rem_secs > 0 else 0
+        hours_left = int(math.ceil(rem_secs / 3600)) if rem_secs > 0 else 0
         is_valid = (end_dt > now_dt) and bool(row["is_active"])
 
         return {
@@ -2890,9 +3129,11 @@ def get_subscription(phone_handle: str, db_path: Optional[str] = None) -> Option
             "wallet": row["pasted_wallet_pubkey"],
             "wallet_type": row["wallet_type"] if "wallet_type" in row.keys() and row["wallet_type"] else "non_custodial",
             "plan_days": row["plan_days"],
+            "token_code": tok_code,
             "subscription_start": row["subscription_start"],
             "subscription_end": row["subscription_end"],
             "days_left": days_left,
+            "hours_left": hours_left,
             "is_valid": is_valid,
         }
     except Exception as exc:
@@ -2901,6 +3142,201 @@ def get_subscription(phone_handle: str, db_path: Optional[str] = None) -> Option
     finally:
         if conn:
             conn.close()
+
+
+def list_merchant_license_history(
+    phone_handle: str,
+    merchant_email: Optional[str] = None,
+    limit: int = 15,
+    db_path: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Return redeemed or paid license keys associated with this merchant."""
+    norm_phone = _normalize_handle(phone_handle) if phone_handle else ""
+    clean_phone_digits = re.sub(r"[^0-9]", "", phone_handle or "")
+    safe_limit = max(1, min(int(limit), 50))
+    conn = None
+    try:
+        conn = _get_connection(db_path)
+        rows = conn.execute(
+            """
+            SELECT token_code, plan_days, status, created_at, redeemed_by_phone, redeemed_at,
+                   payment_reference, payment_verified
+            FROM license_tokens
+            WHERE redeemed_by_phone = ?
+               OR (? != '' AND payment_reference LIKE ?)
+            ORDER BY COALESCE(redeemed_at, created_at) DESC
+            LIMIT ?;
+            """,
+            (
+                norm_phone,
+                clean_phone_digits,
+                f"token_{clean_phone_digits}_%" if clean_phone_digits else "",
+                safe_limit,
+            ),
+        ).fetchall()
+        return [
+            {
+                "token_code": r["token_code"],
+                "plan_days": int(r["plan_days"] or 30),
+                "status": r["status"],
+                "created_at": r["created_at"],
+                "redeemed_by_phone": r["redeemed_by_phone"],
+                "redeemed_at": r["redeemed_at"],
+                "payment_reference": r["payment_reference"],
+                "payment_verified": bool(r["payment_verified"]) if r["payment_verified"] is not None else True,
+            }
+            for r in rows
+        ]
+    except Exception as exc:
+        logger.warning("Failed listing license history for %s: %s", phone_handle, exc)
+        return []
+    finally:
+        if conn:
+            conn.close()
+
+
+MAX_ADMIN_TRIAL_KEYS = 3
+
+
+def list_admin_trial_keys(
+    max_total_keys: int = MAX_ADMIN_TRIAL_KEYS,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """List admin-issued 1-day tester trial license keys and remaining quota."""
+    conn = None
+    try:
+        conn = _get_connection(db_path)
+        rows = conn.execute(
+            """
+            SELECT token_code, plan_days, status, created_at, redeemed_by_phone, redeemed_at
+            FROM license_tokens
+            WHERE token_code LIKE 'SOLA-TRIAL-1D-%'
+            ORDER BY created_at DESC;
+            """
+        ).fetchall()
+        items = [
+            {
+                "token_code": r["token_code"],
+                "plan_days": int(r["plan_days"] or 1),
+                "status": r["status"],
+                "created_at": r["created_at"],
+                "redeemed_by_phone": r["redeemed_by_phone"],
+                "redeemed_at": r["redeemed_at"],
+            }
+            for r in rows
+        ]
+        return {
+            "keys": items,
+            "total_issued": len(items),
+            "max_keys": int(max_total_keys),
+            "remaining_slots": max(0, int(max_total_keys) - len(items)),
+        }
+    finally:
+        if conn:
+            conn.close()
+
+
+def create_admin_trial_keys(
+    count: int = 1,
+    plan_days: int = 1,
+    max_total_keys: int = MAX_ADMIN_TRIAL_KEYS,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Atomically issue 1-day tester trial keys (`SOLA-TRIAL-1D-XXXX`), capped at max_total_keys (3)."""
+    req_count = int(count or 1)
+    if req_count < 1 or req_count > max_total_keys:
+        raise SolanaDBError(f"Request between 1 and {max_total_keys} trial keys at a time.")
+    clean_days = int(plan_days or 1)
+    if clean_days < 1 or clean_days > 7:
+        raise SolanaDBError("Trial duration must be between 1 and 7 days.")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    created_codes: List[str] = []
+    with _DB_LOCK:
+        conn = None
+        try:
+            conn = _get_connection(db_path)
+            conn.execute("BEGIN IMMEDIATE;")
+            cnt_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM license_tokens WHERE token_code LIKE 'SOLA-TRIAL-1D-%';"
+            ).fetchone()
+            existing_count = int(cnt_row["cnt"] if cnt_row else 0)
+            if existing_count + req_count > max_total_keys:
+                raise SolanaDBError(
+                    f"Maximum {max_total_keys} tester 1-day trial keys allowed ({existing_count}/{max_total_keys} already issued)."
+                )
+            for _ in range(req_count):
+                code = ""
+                for _attempt in range(10):
+                    cand = f"SOLA-TRIAL-1D-{secrets.token_hex(2).upper()}"
+                    dup = conn.execute(
+                        "SELECT 1 FROM license_tokens WHERE token_code = ?;", (cand,)
+                    ).fetchone()
+                    if not dup:
+                        code = cand
+                        break
+                if not code:
+                    raise SolanaDBError("Could not allocate unique trial token code.")
+                ref = f"trial_1d_{secrets.token_hex(4)}"
+                conn.execute(
+                    """
+                    INSERT INTO license_tokens (token_code, plan_days, status, created_at, payment_reference, payment_verified)
+                    VALUES (?, ?, 'UNUSED', ?, ?, 1);
+                    """,
+                    (code, clean_days, now_iso, ref),
+                )
+                created_codes.append(code)
+            conn.execute("COMMIT;")
+        except Exception as exc:
+            if conn:
+                conn.execute("ROLLBACK;")
+            if isinstance(exc, SolanaDBError):
+                raise
+            raise SolanaDBError(f"Failed creating tester trial keys: {exc}") from exc
+        finally:
+            if conn:
+                conn.close()
+
+    summary = list_admin_trial_keys(max_total_keys=max_total_keys, db_path=db_path)
+    summary["created"] = created_codes
+    summary["token_code"] = created_codes[0] if created_codes else ""
+    return summary
+
+
+def revoke_unused_trial_key(
+    token_code: str,
+    max_total_keys: int = MAX_ADMIN_TRIAL_KEYS,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Delete an UNUSED admin-issued 1-day trial key so its tester slot can be reissued."""
+    clean = (token_code or "").strip().upper()
+    if not clean.startswith("SOLA-TRIAL-1D-"):
+        raise SolanaDBError("Invalid tester trial key code.")
+    with _DB_LOCK:
+        conn = None
+        try:
+            conn = _get_connection(db_path)
+            conn.execute("BEGIN IMMEDIATE;")
+            row = conn.execute(
+                "SELECT status FROM license_tokens WHERE token_code = ?;",
+                (clean,),
+            ).fetchone()
+            if not row:
+                raise SolanaDBError(f"Trial key '{clean}' does not exist.")
+            if row["status"] != "UNUSED":
+                raise SolanaDBError(f"Trial key '{clean}' was already redeemed and cannot be revoked.")
+            conn.execute("DELETE FROM license_tokens WHERE token_code = ?;", (clean,))
+            conn.execute("COMMIT;")
+        except Exception as exc:
+            if conn:
+                conn.execute("ROLLBACK;")
+            if isinstance(exc, SolanaDBError):
+                raise
+            raise SolanaDBError(f"Failed revoking trial key: {exc}") from exc
+        finally:
+            if conn:
+                conn.close()
+    return list_admin_trial_keys(max_total_keys=max_total_keys, db_path=db_path)
 
 
 def _hash_password(password: str) -> tuple[str, str]:
@@ -2930,7 +3366,9 @@ def _row_to_merchant_dict(row: sqlite3.Row) -> Dict[str, Any]:
         "phone_verified": bool(row["phone_verified"]) if "phone_verified" in keys else False,
         "auth_provider": (row["auth_provider"] or "password") if "auth_provider" in keys else "password",
         "google_linked": bool(row["google_sub"]) if "google_sub" in keys else False,
-        "needs_phone_binding": raw_phone.startswith("google:"),
+        "wallet_login_pubkey": (row["wallet_login_pubkey"] or "") if "wallet_login_pubkey" in keys else "",
+        "has_password": bool(row["password_set"]) if "password_set" in keys else True,
+        "needs_phone_binding": raw_phone.startswith(("google:", "wallet:")),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -2960,6 +3398,10 @@ def _row_to_settings_dict(row: sqlite3.Row, include_secrets: bool = False) -> Di
     if raw_greeting not in VALID_GREETING_MODES:
         raw_greeting = "smart_welcome"
 
+    raw_bot_name = (row["bot_display_name"] or "Solabort").strip() or "Solabort"
+    if raw_bot_name.lower() == "hivepay":
+        raw_bot_name = "Solabort"
+
     res: Dict[str, Any] = {
         "merchant_id": int(row["merchant_id"]),
         "enable_voice_receipts": bool(row["enable_voice_receipts"]),
@@ -2969,13 +3411,22 @@ def _row_to_settings_dict(row: sqlite3.Row, include_secrets: bool = False) -> Di
         "enable_receipt_ocr": bool(row["enable_receipt_ocr"]),
         "enable_paystack_sales": bool(row["enable_paystack_sales"]),
         "sol_naira_rate": float(row["sol_naira_rate"]),
+        "base_usd_ngn_rate": float(row["base_usd_ngn_rate"])
+        if "base_usd_ngn_rate" in keys and row["base_usd_ngn_rate"] is not None
+        else 1600.0,
+        "merchant_profit_margin_naira": float(row["merchant_profit_margin_naira"])
+        if "merchant_profit_margin_naira" in keys and row["merchant_profit_margin_naira"] is not None
+        else 50.0,
+        "min_negotiation_margin_naira": float(row["min_negotiation_margin_naira"])
+        if "min_negotiation_margin_naira" in keys and row["min_negotiation_margin_naira"] is not None
+        else 20.0,
         "has_custom_paystack_key": bool(row["paystack_secret_key_enc"]),
         "enable_bounties": bool(row["enable_bounties"]),
         "enable_p2p_requests": bool(row["enable_p2p_requests"]),
         "allow_self_commands": bool(row["allow_self_commands"]),
         "enable_welcome_drip": bool(row["enable_welcome_drip"]),
         "allowed_wallet_modes": allowed_modes,
-        "bot_display_name": (row["bot_display_name"] or "HivePay").strip() or "HivePay",
+        "bot_display_name": raw_bot_name,
         "payment_routing_mode": routing_mode,
         "uses_platform_paystack": routing_mode == "platform_paystack_t1",
         "has_paystack_account": routing_mode == "own_paystack",
@@ -3002,6 +3453,12 @@ def _row_to_settings_dict(row: sqlite3.Row, include_secrets: bool = False) -> Di
         "prefer_chrome_over_whatsapp_sign": bool(row["prefer_chrome_over_whatsapp_sign"])
         if "prefer_chrome_over_whatsapp_sign" in keys
         else True,
+        "notify_all_incoming_chats": bool(row["notify_all_incoming_chats"])
+        if "notify_all_incoming_chats" in keys
+        else False,
+        "negotiation_enabled": bool(row["negotiation_enabled"])
+        if "negotiation_enabled" in keys
+        else True,
         "updated_at": row["updated_at"],
     }
     if include_secrets:
@@ -3016,6 +3473,8 @@ def _row_to_settings_dict(row: sqlite3.Row, include_secrets: bool = False) -> Di
 
 def _row_to_whatsapp_session_dict(row: sqlite3.Row) -> Dict[str, Any]:
     """Hydrate a whatsapp_sessions row."""
+    keys = row.keys()
+    conn_phone = (row["connected_phone"] or "").strip() if "connected_phone" in keys else ""
     return {
         "merchant_id": int(row["merchant_id"]),
         "session_key": row["session_key"],
@@ -3023,6 +3482,8 @@ def _row_to_whatsapp_session_dict(row: sqlite3.Row) -> Dict[str, Any]:
         "state_file": row["state_file"],
         "qr_file": row["qr_file"],
         "bound_phone": row["bound_phone"],
+        "connected_phone": conn_phone,
+        "bot_phone": conn_phone,
         "bound_email": row["bound_email"],
         "bound_wallet": row["bound_wallet"] or "",
         "wallet_type": row["wallet_type"] if row["wallet_type"] in VALID_WALLET_TYPES else "non_custodial",
@@ -3073,11 +3534,18 @@ def register_merchant(
             conn = _get_connection(db_path)
             conn.execute("BEGIN IMMEDIATE;")
 
-            # Check if email or phone already registered
+            # Check if email or phone already registered (including +/-/formatting canonicalization)
+            phone_digits = re.sub(r"[^0-9]", "", phone)
             existing = conn.execute(
                 "SELECT id, email, phone FROM merchant_accounts WHERE email = ? OR phone = ?;",
                 (email, norm_phone),
             ).fetchone()
+            if not existing and len(phone_digits) >= 7:
+                existing = conn.execute(
+                    "SELECT id, email, phone FROM merchant_accounts "
+                    "WHERE REPLACE(REPLACE(REPLACE(REPLACE(phone, '+', ''), ' ', ''), '-', ''), '@', '') = ?;",
+                    (phone_digits,),
+                ).fetchone()
 
             if existing:
                 if existing["email"] == email:
@@ -3154,7 +3622,7 @@ def upsert_google_merchant(
     """Find or create a merchant account verified via Google OAuth / Supabase Google."""
     clean_email = (email or "").strip().lower()
     clean_sub = (google_sub or "").strip()
-    clean_name = (name or "").strip() or (clean_email.split("@")[0] if "@" in clean_email else "HivePay Merchant")
+    clean_name = (name or "").strip() or (clean_email.split("@")[0] if "@" in clean_email else "Solabort Merchant")
     if not clean_email or "@" not in clean_email:
         raise SolanaDBError("Verified Google email address is required.")
     if not clean_sub:
@@ -3174,7 +3642,7 @@ def upsert_google_merchant(
                 """
                 SELECT id, name, email, phone, pasted_wallet_pubkey, wallet_type,
                        terms_accepted, terms_accepted_at, phone_verified,
-                       google_sub, auth_provider, created_at, updated_at
+                       google_sub, auth_provider, password_set, created_at, updated_at
                 FROM merchant_accounts
                 WHERE google_sub = ? OR email = ?
                 LIMIT 1;
@@ -3186,16 +3654,55 @@ def upsert_google_merchant(
                 mid = int(row["id"])
                 updates = ["updated_at = ?"]
                 params: List[Any] = [now_iso]
-                if not row["google_sub"]:
+                if not (row["google_sub"] or "").strip():
+                    # Invalidate any unverified pre-registered credentials, reset codes, sessions,
+                    # phone/verification state, and pre-bound wallet when binding a verified Google
+                    # identity onto an email-matched row.
+                    rand_hash, rand_salt = _hash_password(secrets.token_urlsafe(32))
                     updates.append("google_sub = ?")
                     params.append(clean_sub)
-                if clean_name and not (row["name"] or "").strip():
-                    updates.append("name = ?")
-                    params.append(clean_name)
-                if terms_accepted and not row["terms_accepted"]:
-                    updates.append("terms_accepted = 1")
-                    updates.append("terms_accepted_at = COALESCE(terms_accepted_at, ?)")
-                    params.append(now_iso)
+                    updates.append("password_hash = ?")
+                    params.append(rand_hash)
+                    updates.append("salt = ?")
+                    params.append(rand_salt)
+                    updates.append("password_set = 0")
+                    updates.append("auth_provider = 'google'")
+                    updates.append("pasted_wallet_pubkey = ''")
+                    updates.append("wallet_type = 'custodial'")
+                    updates.append("wallet_login_pubkey = ''")
+                    if clean_name:
+                        updates.append("name = ?")
+                        params.append(clean_name)
+                    cand_phone = f"google:{clean_sub}"[:64]
+                    phone_taken = conn.execute(
+                        "SELECT 1 FROM merchant_accounts WHERE phone = ? AND id != ?;",
+                        (cand_phone, mid),
+                    ).fetchone()
+                    if phone_taken:
+                        cand_phone = f"google:{secrets.token_hex(8)}"
+                    updates.append("phone = ?")
+                    params.append(cand_phone)
+                    updates.append("phone_verified = 0")
+                    if terms_accepted:
+                        updates.append("terms_accepted = 1")
+                        updates.append("terms_accepted_at = ?")
+                        params.append(now_iso)
+                    else:
+                        updates.append("terms_accepted = 0")
+                        updates.append("terms_accepted_at = NULL")
+                    old_phone = (row["phone"] or "").strip()
+                    if old_phone and not old_phone.startswith("google:"):
+                        conn.execute("DELETE FROM phone_verification_codes WHERE phone = ?;", (old_phone,))
+                    conn.execute("DELETE FROM merchant_sessions WHERE merchant_id = ?;", (mid,))
+                    conn.execute("DELETE FROM password_reset_codes WHERE merchant_id = ?;", (mid,))
+                else:
+                    if clean_name and not (row["name"] or "").strip():
+                        updates.append("name = ?")
+                        params.append(clean_name)
+                    if terms_accepted and not row["terms_accepted"]:
+                        updates.append("terms_accepted = 1")
+                        updates.append("terms_accepted_at = COALESCE(terms_accepted_at, ?)")
+                        params.append(now_iso)
                 params.append(mid)
                 conn.execute(
                     f"UPDATE merchant_accounts SET {', '.join(updates)} WHERE id = ?;",
@@ -3210,8 +3717,8 @@ def upsert_google_merchant(
                     INSERT INTO merchant_accounts (
                         name, email, phone, password_hash, salt, pasted_wallet_pubkey,
                         wallet_type, terms_accepted, terms_accepted_at, phone_verified,
-                        google_sub, auth_provider, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, '', 'custodial', ?, ?, 0, ?, 'google', ?, ?);
+                        google_sub, auth_provider, password_set, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, '', 'custodial', ?, ?, 0, ?, 'google', 0, ?, ?);
                     """,
                     (
                         clean_name,
@@ -3258,6 +3765,142 @@ def upsert_google_merchant(
     }
 
 
+def upsert_wallet_merchant(
+    wallet_pubkey: str,
+    name: Optional[str] = None,
+    terms_accepted: bool = True,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Find or create a merchant account authenticated via Sign-In With Solana (SIWS)."""
+    clean_pk = (wallet_pubkey or "").strip()
+    if not clean_pk:
+        raise SolanaDBError("Solana wallet public key is required.")
+    short_pk = f"{clean_pk[:4]}...{clean_pk[-4:]}" if len(clean_pk) > 10 else clean_pk
+    clean_name = (name or "").strip() or f"Solana {short_pk}"
+    now_iso = _utc_now_iso()
+    terms_int = 1 if terms_accepted else 0
+    terms_at = now_iso if terms_accepted else None
+
+    with _DB_LOCK:
+        conn = None
+        created = False
+        try:
+            conn = _get_connection(db_path)
+            conn.execute("BEGIN IMMEDIATE;")
+            row = conn.execute(
+                """
+                SELECT id, name, email, phone, pasted_wallet_pubkey, wallet_type,
+                       terms_accepted, terms_accepted_at, phone_verified,
+                       google_sub, auth_provider, wallet_login_pubkey, created_at, updated_at
+                FROM merchant_accounts
+                WHERE wallet_login_pubkey = ?
+                   OR (pasted_wallet_pubkey = ? AND auth_provider = 'solana_wallet')
+                LIMIT 1;
+                """,
+                (clean_pk, clean_pk),
+            ).fetchone()
+
+            if row:
+                mid = int(row["id"])
+                updates = ["updated_at = ?"]
+                params: List[Any] = [now_iso]
+                if not (row["wallet_login_pubkey"] or "").strip():
+                    updates.append("wallet_login_pubkey = ?")
+                    params.append(clean_pk)
+                if not (row["pasted_wallet_pubkey"] or "").strip():
+                    updates.append("pasted_wallet_pubkey = ?")
+                    updates.append("wallet_type = 'non_custodial'")
+                    params.append(clean_pk)
+                if terms_accepted and not row["terms_accepted"]:
+                    updates.append("terms_accepted = 1")
+                    updates.append("terms_accepted_at = COALESCE(terms_accepted_at, ?)")
+                    params.append(now_iso)
+                params.append(mid)
+                conn.execute(
+                    f"UPDATE merchant_accounts SET {', '.join(updates)} WHERE id = ?;",
+                    tuple(params),
+                )
+            else:
+                created = True
+                placeholder_phone = f"wallet:{secrets.token_hex(8)}"
+                candidate_email = f"wallet.{clean_pk[:12].lower()}@solabort.trade"
+                dup_email = conn.execute(
+                    "SELECT 1 FROM merchant_accounts WHERE email = ?;",
+                    (candidate_email,),
+                ).fetchone()
+                if dup_email:
+                    candidate_email = f"wallet.{clean_pk[:8].lower()}.{secrets.token_hex(3)}@solabort.trade"
+                rand_hash, rand_salt = _hash_password(secrets.token_urlsafe(32))
+                cur = conn.execute(
+                    """
+                    INSERT INTO merchant_accounts (
+                        name, email, phone, password_hash, salt, pasted_wallet_pubkey,
+                        wallet_type, terms_accepted, terms_accepted_at, phone_verified,
+                        auth_provider, wallet_login_pubkey, password_set, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, 'non_custodial', ?, ?, 0, 'solana_wallet', ?, 0, ?, ?);
+                    """,
+                    (
+                        clean_name,
+                        candidate_email,
+                        placeholder_phone,
+                        rand_hash,
+                        rand_salt,
+                        clean_pk,
+                        terms_int,
+                        terms_at,
+                        clean_pk,
+                        now_iso,
+                        now_iso,
+                    ),
+                )
+                mid = int(cur.lastrowid)
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO merchant_settings (merchant_id, updated_at)
+                    VALUES (?, ?);
+                    """,
+                    (mid, now_iso),
+                )
+                wa_handle = _wallet_table_handle(placeholder_phone)
+                conn.execute(
+                    """
+                    INSERT INTO users (
+                        handle, pubkey, secret_key_json, wallet_type,
+                        onboarding_completed, created_at, updated_at
+                    ) VALUES (?, ?, NULL, 'non_custodial', 1, ?, ?)
+                    ON CONFLICT(handle) DO UPDATE SET
+                        pubkey = excluded.pubkey,
+                        secret_key_json = NULL,
+                        wallet_type = 'non_custodial',
+                        onboarding_completed = 1,
+                        updated_at = excluded.updated_at;
+                    """,
+                    (wa_handle, clean_pk, now_iso, now_iso),
+                )
+            conn.execute("COMMIT;")
+        except Exception as exc:
+            if conn:
+                try:
+                    conn.execute("ROLLBACK;")
+                except sqlite3.Error:
+                    pass
+            if isinstance(exc, SolanaDBError):
+                raise
+            raise SolanaDBError(f"Wallet sign-in failed: {exc}") from exc
+        finally:
+            if conn:
+                conn.close()
+
+    acct = get_merchant_by_id(mid, db_path)
+    if not acct:
+        raise SolanaDBError("Failed to load merchant account after wallet sign-in.")
+    return {
+        "created": created,
+        "merchant": acct["merchant"],
+        "subscription": acct["subscription"],
+    }
+
+
 def authenticate_merchant(
     identifier: str,
     password: str,
@@ -3270,6 +3913,7 @@ def authenticate_merchant(
         raise SolanaDBError("Password is required.")
 
     norm_phone = _normalize_handle(ident) if not ("@" in ident) else ident
+    ident_digits = re.sub(r"[^0-9]", "", ident) if "@" not in ident else ""
 
     conn = None
     try:
@@ -3278,15 +3922,29 @@ def authenticate_merchant(
             """
             SELECT id, name, email, phone, password_hash, salt, pasted_wallet_pubkey,
                    wallet_type, terms_accepted, terms_accepted_at, phone_verified,
-                   google_sub, auth_provider, created_at, updated_at
+                   google_sub, auth_provider, wallet_login_pubkey, password_set, created_at, updated_at
             FROM merchant_accounts
             WHERE email = ? OR phone = ?;
             """,
             (ident, norm_phone),
         ).fetchone()
+        if not row and len(ident_digits) >= 7:
+            row = conn.execute(
+                """
+                SELECT id, name, email, phone, password_hash, salt, pasted_wallet_pubkey,
+                       wallet_type, terms_accepted, terms_accepted_at, phone_verified,
+                       google_sub, auth_provider, wallet_login_pubkey, password_set, created_at, updated_at
+                FROM merchant_accounts
+                WHERE REPLACE(REPLACE(REPLACE(REPLACE(phone, '+', ''), ' ', ''), '-', ''), '@', '') = ?;
+                """,
+                (ident_digits,),
+            ).fetchone()
 
         if not row:
             raise SolanaDBError("No merchant account found with that email or phone.")
+
+        if "password_set" in row.keys() and not bool(row["password_set"]):
+            raise SolanaDBError("Incorrect password. Please try again.")
 
         if not _verify_password(password, row["password_hash"], row["salt"]):
             raise SolanaDBError("Incorrect password. Please try again.")
@@ -3316,6 +3974,7 @@ def get_merchant_account(
     if not ident:
         return None
     norm_phone = _normalize_handle(ident) if not ("@" in ident) else ident
+    ident_digits = re.sub(r"[^0-9]", "", ident) if "@" not in ident else ""
 
     conn = None
     try:
@@ -3324,12 +3983,23 @@ def get_merchant_account(
             """
             SELECT id, name, email, phone, pasted_wallet_pubkey, wallet_type,
                    terms_accepted, terms_accepted_at, phone_verified,
-                   google_sub, auth_provider, created_at, updated_at
+                   google_sub, auth_provider, wallet_login_pubkey, password_set, created_at, updated_at
             FROM merchant_accounts
             WHERE email = ? OR phone = ?;
             """,
             (ident, norm_phone),
         ).fetchone()
+        if not row and len(ident_digits) >= 7:
+            row = conn.execute(
+                """
+                SELECT id, name, email, phone, pasted_wallet_pubkey, wallet_type,
+                       terms_accepted, terms_accepted_at, phone_verified,
+                       google_sub, auth_provider, wallet_login_pubkey, password_set, created_at, updated_at
+                FROM merchant_accounts
+                WHERE REPLACE(REPLACE(REPLACE(REPLACE(phone, '+', ''), ' ', ''), '-', ''), '@', '') = ?;
+                """,
+                (ident_digits,),
+            ).fetchone()
 
         if not row:
             return None
@@ -3360,7 +4030,7 @@ def get_merchant_by_id(
             """
             SELECT id, name, email, phone, pasted_wallet_pubkey, wallet_type,
                    terms_accepted, terms_accepted_at, phone_verified,
-                   google_sub, auth_provider, created_at, updated_at
+                   google_sub, auth_provider, wallet_login_pubkey, password_set, created_at, updated_at
             FROM merchant_accounts
             WHERE id = ?;
             """,
@@ -3393,12 +4063,35 @@ def verify_merchant_password(
     try:
         conn = _get_connection(db_path)
         row = conn.execute(
-            "SELECT password_hash, salt FROM merchant_accounts WHERE id = ?;",
+            "SELECT password_hash, salt, password_set FROM merchant_accounts WHERE id = ?;",
             (int(merchant_id),),
         ).fetchone()
         if not row:
             return False
+        if "password_set" in row.keys() and not bool(row["password_set"]):
+            return False
         return _verify_password(password, row["password_hash"], row["salt"])
+    finally:
+        if conn:
+            conn.close()
+
+
+def merchant_has_password(
+    merchant_id: int,
+    db_path: Optional[str] = None,
+) -> bool:
+    """Return True if the merchant account currently has an explicitly set non-empty password hash stored."""
+    conn = None
+    try:
+        conn = _get_connection(db_path)
+        row = conn.execute(
+            "SELECT password_hash, salt, password_set FROM merchant_accounts WHERE id = ?;",
+            (int(merchant_id),),
+        ).fetchone()
+        if not row:
+            return False
+        pw_set = bool(row["password_set"]) if "password_set" in row.keys() else True
+        return pw_set and bool((row["password_hash"] or "").strip() and (row["salt"] or "").strip())
     finally:
         if conn:
             conn.close()
@@ -3519,13 +4212,16 @@ def _default_settings_dict(merchant_id: int) -> Dict[str, Any]:
         "enable_receipt_ocr": True,
         "enable_paystack_sales": True,
         "sol_naira_rate": 93500.0,
+        "base_usd_ngn_rate": 1600.0,
+        "merchant_profit_margin_naira": 50.0,
+        "min_negotiation_margin_naira": 20.0,
         "has_custom_paystack_key": False,
         "enable_bounties": True,
         "enable_p2p_requests": True,
         "allow_self_commands": True,
         "enable_welcome_drip": True,
         "allowed_wallet_modes": "both",
-        "bot_display_name": "HivePay",
+        "bot_display_name": "Solabort",
         "payment_routing_mode": "own_opay_manual",
         "uses_platform_paystack": False,
         "has_paystack_account": False,
@@ -3542,6 +4238,8 @@ def _default_settings_dict(merchant_id: int) -> Dict[str, Any]:
         "ignored_contacts": "",
         "enable_chrome_notifications": True,
         "prefer_chrome_over_whatsapp_sign": True,
+        "notify_all_incoming_chats": False,
+        "negotiation_enabled": True,
         "updated_at": _utc_now_iso(),
     }
 
@@ -3626,6 +4324,8 @@ def update_merchant_settings(
                 "enable_welcome_drip",
                 "enable_chrome_notifications",
                 "prefer_chrome_over_whatsapp_sign",
+                "notify_all_incoming_chats",
+                "negotiation_enabled",
             )
             for field in bool_fields:
                 if field in updates and updates[field] is not None:
@@ -3697,6 +4397,36 @@ def update_merchant_settings(
                 set_clauses.append("sol_naira_rate = ?")
                 params.append(rate_val)
 
+            if "base_usd_ngn_rate" in updates and updates["base_usd_ngn_rate"] is not None:
+                try:
+                    base_val = float(updates["base_usd_ngn_rate"])
+                except (TypeError, ValueError) as exc:
+                    raise SolanaDBError("Invalid base USD/NGN rate.") from exc
+                if not math.isfinite(base_val) or base_val < 1.0 or base_val > 100_000.0:
+                    raise SolanaDBError("Base USD/NGN rate must be between 1 and 100,000.")
+                set_clauses.append("base_usd_ngn_rate = ?")
+                params.append(base_val)
+
+            if "merchant_profit_margin_naira" in updates and updates["merchant_profit_margin_naira"] is not None:
+                try:
+                    prof_val = float(updates["merchant_profit_margin_naira"])
+                except (TypeError, ValueError) as exc:
+                    raise SolanaDBError("Invalid merchant profit margin.") from exc
+                if not math.isfinite(prof_val) or prof_val < 0.0 or prof_val > 100_000.0:
+                    raise SolanaDBError("Profit margin must be between 0 and 100,000 Naira.")
+                set_clauses.append("merchant_profit_margin_naira = ?")
+                params.append(prof_val)
+
+            if "min_negotiation_margin_naira" in updates and updates["min_negotiation_margin_naira"] is not None:
+                try:
+                    min_val = float(updates["min_negotiation_margin_naira"])
+                except (TypeError, ValueError) as exc:
+                    raise SolanaDBError("Invalid minimum negotiation margin.") from exc
+                if not math.isfinite(min_val) or min_val < 0.0 or min_val > 100_000.0:
+                    raise SolanaDBError("Minimum negotiation margin must be between 0 and 100,000 Naira.")
+                set_clauses.append("min_negotiation_margin_naira = ?")
+                params.append(min_val)
+
             if "allowed_wallet_modes" in updates and updates["allowed_wallet_modes"] is not None:
                 mode_val = str(updates["allowed_wallet_modes"]).strip().lower()
                 if mode_val not in VALID_WALLET_MODES:
@@ -3716,7 +4446,7 @@ def update_merchant_settings(
             if "whatsapp_engine" in updates and updates["whatsapp_engine"] is not None:
                 eng_val = str(updates["whatsapp_engine"]).strip().lower()
                 if eng_val not in VALID_WHATSAPP_ENGINES:
-                    raise SolanaDBError("Invalid whatsapp_engine. Choose 'baileys' or 'selenium'.")
+                    raise SolanaDBError("Invalid WhatsApp connection engine.")
                 set_clauses.append("whatsapp_engine = ?")
                 params.append(eng_val)
 
@@ -3733,12 +4463,18 @@ def update_merchant_settings(
                 params.append(ign_val)
 
             scope = str(updates.get("configured_scope") or "").strip().lower()
-            mark_routing = bool(updates.get("routing_configured")) or scope in ("paystack", "both") or req_mode in ("own_paystack", "platform_paystack_t1")
+            mark_routing = bool(updates.get("routing_configured")) or scope in ("paystack", "routing", "both") or req_mode in ("own_paystack", "platform_paystack_t1")
             mark_options = bool(updates.get("options_configured")) or scope in ("options", "both")
             if not mark_options:
-                if "bot_display_name" in updates and str(updates["bot_display_name"] or "").strip() not in ("", "HivePay"):
+                if "bot_display_name" in updates and str(updates["bot_display_name"] or "").strip() not in ("", "Solabort", "HivePay"):
                     mark_options = True
                 if "sol_naira_rate" in updates and updates["sol_naira_rate"] is not None and float(updates["sol_naira_rate"]) != 93500.0:
+                    mark_options = True
+                if "base_usd_ngn_rate" in updates and updates["base_usd_ngn_rate"] is not None and float(updates["base_usd_ngn_rate"]) != 1600.0:
+                    mark_options = True
+                if "merchant_profit_margin_naira" in updates and updates["merchant_profit_margin_naira"] is not None and float(updates["merchant_profit_margin_naira"]) != 50.0:
+                    mark_options = True
+                if "min_negotiation_margin_naira" in updates and updates["min_negotiation_margin_naira"] is not None and float(updates["min_negotiation_margin_naira"]) != 20.0:
                     mark_options = True
             if mark_routing:
                 set_clauses.append("routing_configured = 1")
@@ -3918,12 +4654,15 @@ def upsert_whatsapp_session(
     pid: Optional[int] = None,
     last_error: Optional[str] = None,
     connected_at: Optional[str] = None,
+    connected_phone: Optional[str] = None,
     db_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Create or update a per-merchant isolated WhatsApp session record."""
     now_iso = _utc_now_iso()
     clean_wtype = wallet_type if wallet_type in VALID_WALLET_TYPES else "non_custodial"
-    eff_connected_at = connected_at or (now_iso if status == "ONLINE" else None)
+    clean_status = status.strip().upper()
+    eff_connected_at = connected_at or (now_iso if clean_status == "ONLINE" else None)
+    eff_conn_phone = "" if clean_status == "DISCONNECTED" else (connected_phone.strip() if connected_phone is not None else "")
 
     with _DB_LOCK:
         conn = None
@@ -3934,15 +4673,19 @@ def upsert_whatsapp_session(
                 """
                 INSERT INTO whatsapp_sessions (
                     merchant_id, session_key, profile_dir, state_file, qr_file,
-                    bound_phone, bound_email, bound_wallet, wallet_type,
+                    bound_phone, connected_phone, bound_email, bound_wallet, wallet_type,
                     status, pid, last_error, connected_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(merchant_id) DO UPDATE SET
                     session_key = excluded.session_key,
                     profile_dir = excluded.profile_dir,
                     state_file = excluded.state_file,
                     qr_file = excluded.qr_file,
                     bound_phone = excluded.bound_phone,
+                    connected_phone = CASE
+                        WHEN excluded.status = 'DISCONNECTED' THEN ''
+                        ELSE COALESCE(NULLIF(excluded.connected_phone, ''), whatsapp_sessions.connected_phone)
+                    END,
                     bound_email = excluded.bound_email,
                     bound_wallet = excluded.bound_wallet,
                     wallet_type = excluded.wallet_type,
@@ -3962,10 +4705,11 @@ def upsert_whatsapp_session(
                     state_file,
                     qr_file,
                     _normalize_handle(bound_phone),
+                    eff_conn_phone,
                     bound_email.strip().lower(),
                     bound_wallet.strip(),
                     clean_wtype,
-                    status.strip().upper(),
+                    clean_status,
                     pid,
                     last_error,
                     eff_connected_at,
@@ -4378,10 +5122,17 @@ def update_merchant_profile_by_id(
                 if digit_count < 8:
                     raise SolanaDBError("Phone number must contain at least 8 digits.")
                 new_phone = _normalize_handle(phone)
+                new_digits = re.sub(r"[^0-9]", "", new_phone)
                 dup_phone = conn.execute(
                     "SELECT id FROM merchant_accounts WHERE phone = ? AND id != ?;",
                     (new_phone, mid),
                 ).fetchone()
+                if not dup_phone and len(new_digits) >= 7:
+                    dup_phone = conn.execute(
+                        "SELECT id FROM merchant_accounts WHERE "
+                        "REPLACE(REPLACE(REPLACE(REPLACE(phone, '+', ''), ' ', ''), '-', ''), '@', '') = ? AND id != ?;",
+                        (new_digits, mid),
+                    ).fetchone()
                 if dup_phone:
                     raise SolanaDBError("Phone number is already registered to another account.")
                 if new_phone != old_phone:
@@ -4445,6 +5196,7 @@ def update_merchant_profile_by_id(
                 pw_hash, salt = _hash_password(password)
                 updates.append("password_hash = ?")
                 updates.append("salt = ?")
+                updates.append("password_set = 1")
                 params.extend([pw_hash, salt])
 
             params.append(mid)
@@ -4529,6 +5281,7 @@ def update_merchant_profile(
                 pw_hash, salt = _hash_password(password)
                 updates.append("password_hash = ?")
                 updates.append("salt = ?")
+                updates.append("password_set = 1")
                 params.extend([pw_hash, salt])
 
             params.append(merchant_id)
@@ -4560,7 +5313,7 @@ def get_subscription_by_email(email: str, db_path: Optional[str] = None) -> Opti
         row = conn.execute(
             """
             SELECT phone_handle, pasted_wallet_pubkey, plan_days,
-                   subscription_start, subscription_end, is_active, merchant_email, wallet_type
+                   subscription_start, subscription_end, is_active, merchant_email, wallet_type, token_code
             FROM merchant_subscriptions
             WHERE merchant_email = ?;
             """,
@@ -4568,19 +5321,38 @@ def get_subscription_by_email(email: str, db_path: Optional[str] = None) -> Opti
         ).fetchone()
         if not row:
             return None
+        tok_code = (row["token_code"] or "").strip() if "token_code" in row.keys() else ""
+        if not tok_code and row["phone_handle"]:
+            tok_row = conn.execute(
+                """
+                SELECT token_code FROM license_tokens
+                WHERE redeemed_by_phone = ? AND status = 'REDEEMED'
+                ORDER BY redeemed_at DESC
+                LIMIT 1;
+                """,
+                (row["phone_handle"],),
+            ).fetchone()
+            if tok_row:
+                tok_code = (tok_row["token_code"] or "").strip()
         end_dt = datetime.fromisoformat(row["subscription_end"])
+        if end_dt.tzinfo is None:
+            end_dt = end_dt.replace(tzinfo=timezone.utc)
         now_dt = datetime.now(timezone.utc)
-        days_left = max(0, (end_dt - now_dt).days)
+        rem_secs = max(0, int((end_dt - now_dt).total_seconds()))
+        days_left = int(math.ceil(rem_secs / 86400)) if rem_secs > 0 else 0
+        hours_left = int(math.ceil(rem_secs / 3600)) if rem_secs > 0 else 0
         is_valid = (end_dt > now_dt) and bool(row["is_active"])
         return {
             "phone_handle": row["phone_handle"],
             "wallet": row["pasted_wallet_pubkey"],
             "wallet_type": row["wallet_type"] if "wallet_type" in row.keys() and row["wallet_type"] else "non_custodial",
             "plan_days": row["plan_days"],
+            "token_code": tok_code,
             "subscription_start": row["subscription_start"],
             "subscription_end": row["subscription_end"],
             "merchant_email": row["merchant_email"],
             "days_left": days_left,
+            "hours_left": hours_left,
             "is_valid": is_valid,
         }
     finally:
@@ -4611,10 +5383,17 @@ def create_password_reset_code(
         conn = None
         try:
             conn = _get_connection(db_path)
+            ident_digits = re.sub(r"[^0-9]", "", ident) if "@" not in ident else ""
             row = conn.execute(
                 "SELECT id, email, phone FROM merchant_accounts WHERE email = ? OR phone = ?;",
                 (ident, norm_phone),
             ).fetchone()
+            if not row and len(ident_digits) >= 7:
+                row = conn.execute(
+                    "SELECT id, email, phone FROM merchant_accounts WHERE "
+                    "REPLACE(REPLACE(REPLACE(REPLACE(phone, '+', ''), ' ', ''), '-', ''), '@', '') = ?;",
+                    (ident_digits,),
+                ).fetchone()
             if not row:
                 raise SolanaDBError("No account found with that email or phone number.")
 
@@ -4678,10 +5457,17 @@ def reset_merchant_password_with_code(
         conn = None
         try:
             conn = _get_connection(db_path)
+            ident_digits = re.sub(r"[^0-9]", "", ident) if "@" not in ident else ""
             row = conn.execute(
                 "SELECT id, phone FROM merchant_accounts WHERE email = ? OR phone = ?;",
                 (ident, norm_phone),
             ).fetchone()
+            if not row and len(ident_digits) >= 7:
+                row = conn.execute(
+                    "SELECT id, phone FROM merchant_accounts WHERE "
+                    "REPLACE(REPLACE(REPLACE(REPLACE(phone, '+', ''), ' ', ''), '-', ''), '@', '') = ?;",
+                    (ident_digits,),
+                ).fetchone()
             if not row:
                 raise SolanaDBError("No account found with that email or phone number.")
             mid = int(row["id"])
@@ -4713,7 +5499,7 @@ def reset_merchant_password_with_code(
             pw_hash, salt = _hash_password(new_password)
             conn.execute("BEGIN IMMEDIATE;")
             conn.execute(
-                "UPDATE merchant_accounts SET password_hash = ?, salt = ?, updated_at = ? WHERE id = ?;",
+                "UPDATE merchant_accounts SET password_hash = ?, salt = ?, password_set = 1, updated_at = ? WHERE id = ?;",
                 (pw_hash, salt, now_iso, mid),
             )
             conn.execute(
@@ -5188,7 +5974,17 @@ def get_merchant_progression(
             conn.close()
 
     # 1. 4-Step Shop Launch Meter (+25% each)
-    phone_verified = bool(merchant.get("phone_verified"))
+    sub = (acc or {}).get("subscription") or {}
+    admin_emails = {"daniyung07@gmail.com"}
+    for chunk in os.getenv("ADMIN_EMAILS", "").split(","):
+        c = chunk.strip().lower()
+        if c:
+            admin_emails.add(c)
+    default_admin = (os.getenv("MERCHANT_EMAIL") or "").strip().lower()
+    if default_admin:
+        admin_emails.add(default_admin)
+    is_admin_acct = (merchant.get("email") or "").strip().lower() in admin_emails
+    license_active = bool(is_admin_acct or (sub and sub.get("is_valid")))
     routing_mode = str(settings.get("payment_routing_mode") or "own_opay_manual").lower()
     has_bank_payout = bool((settings.get("payout_bank_name") or "").strip()) and bool(
         (settings.get("payout_account_number") or "").strip()
@@ -5201,7 +5997,7 @@ def get_merchant_progression(
     )
     options_saved = bool(
         settings.get("options_configured")
-        or (settings.get("bot_display_name") or "HivePay") != "HivePay"
+        or str(settings.get("bot_display_name") or "Solabort").strip() not in ("", "Solabort", "HivePay")
         or float(settings.get("sol_naira_rate") or 93500.0) != 93500.0
     )
     playground_tested = bool(settings.get("playground_tested"))
@@ -5210,13 +6006,13 @@ def get_merchant_progression(
 
     launch_steps = [
         {
-            "key": "verify_phone",
-            "title": "Verify Your Phone",
+            "key": "activate_license",
+            "title": "Activate Merchant License",
             "points": 25,
-            "completed": phone_verified,
-            "target_page": "account",
-            "action_label": "Verified Seller" if phone_verified else "Verify OTP",
-            "description": "Confirm your WhatsApp OTP to unlock a Verified Seller badge next to your number.",
+            "completed": license_active,
+            "target_page": "license",
+            "action_label": "Active" if license_active else "Activate License",
+            "description": "Activate a 1-day trial or Pro license on License & Billing to unlock live merchant bot tools.",
         },
         {
             "key": "payout_routing",
@@ -5225,7 +6021,7 @@ def get_merchant_progression(
             "completed": routing_saved,
             "target_page": "paystack",
             "action_label": "Saved" if routing_saved else "Choose Routing",
-            "description": "Save your choice on Paystack & OPay (Own Paystack Key, HivePay T+1, or Payout Bank).",
+            "description": "Save your choice on Paystack & Bank (Own Paystack Key, Solabort T+1, or Payout Bank).",
         },
         {
             "key": "shop_brand_rate",
@@ -5285,11 +6081,11 @@ def get_merchant_progression(
             "target_page": "wallet",
         },
         {
-            "key": "phone_verified",
-            "label": "Phone verified",
+            "key": "license_active",
+            "label": "Active merchant license",
             "points": 20,
-            "completed": phone_verified,
-            "target_page": "account",
+            "completed": license_active,
+            "target_page": "license",
         },
         {
             "key": "routing_saved",

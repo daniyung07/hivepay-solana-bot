@@ -31,7 +31,7 @@ function runtimeEnvScript() {
       process.env.VITE_SOLANA_USDC_MINT || '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
     VITE_BOT_API_URL: process.env.VITE_BOT_API_URL || '',
   };
-  return `window.__HIVEPAY_ENV__ = ${JSON.stringify(payload)};`;
+  return `window.__SOLABORT_ENV__ = window.__HIVEPAY_ENV__ = ${JSON.stringify(payload)};`;
 }
 
 function sendFile(res, filePath) {
@@ -51,7 +51,7 @@ const server = http.createServer((req, res) => {
 
   if (pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ ok: true, service: 'hivepay-web-portal' }));
+    res.end(JSON.stringify({ ok: true, service: 'solabort-web-portal' }));
     return;
   }
 
@@ -81,5 +81,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(port, '0.0.0.0', () => {
-  console.log(`[hivepay-web-portal] SPA listening on http://0.0.0.0:${port}`);
+  console.log(`[solabort-web-portal] SPA listening on http://0.0.0.0:${port}`);
 });

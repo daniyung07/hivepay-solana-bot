@@ -1,5 +1,5 @@
 -- ============================================================================
--- HivePay Solana WhatsApp Bot — Supabase Postgres Schema
+-- Solabort Solana WhatsApp Bot — Supabase Postgres Schema
 -- Supports Pollar gasless Solana payments, WhatsApp wallet linking, and
 -- dual-mode retention of Escrow Bounties / Paystack / Multi-User tracking.
 -- ============================================================================

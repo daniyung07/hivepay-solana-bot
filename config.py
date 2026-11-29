@@ -52,7 +52,7 @@ SOLANA_CLUSTER = os.getenv("SOLANA_CLUSTER", "devnet").strip()
 SOL_NAIRA_RATE = float(os.getenv("SOL_NAIRA_RATE", "93500.0").strip())
 
 # Merchant, Supabase, Pollar & Public Cloud Portal Configuration
-PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000").strip().rstrip("/")
+PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "https://solabort.vercel.app").strip().rstrip("/")
 WEB_PORTAL_URL = os.getenv("WEB_PORTAL_URL", "").strip().rstrip("/")
 ADMIN_QR_KEY = os.getenv("ADMIN_QR_KEY", "").strip()
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
@@ -157,4 +157,4 @@ SELECTORS = {
 }
 
 # The identity/nicknames of the bot's own WhatsApp account to ensure outgoing messages are never parsed
-BOT_NICKNAMES = ["Nexus Prime", "Nexus-prime", "Nexus", "Solana Bot", "HivePay", "You", "Me"]
+BOT_NICKNAMES = ["Nexus Prime", "Nexus-prime", "Nexus", "Solana Bot", "Solabort", "HivePay", "You", "Me"]

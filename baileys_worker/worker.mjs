@@ -1,11 +1,12 @@
 /**
  * worker.mjs
- * Lightweight per-merchant WhatsApp Web protocol worker powered by @whiskeysockets/baileys.
+ * Lightweight per-merchant WhatsApp Web protocol worker (Solabort Cloud Bridge).
  * Bridges QR / 8-digit pairing events, inbound text & receipt media messages,
  * ElevenLabs audio receipts, and confirmed Pollar notifications to FastAPI over loopback HTTP.
  */
 
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import baileysPkg, {
@@ -61,12 +62,12 @@ const logger = pino({ level: process.env.BAILEYS_LOG_LEVEL || "silent" });
 function log(msg, ...rest) {
   if (!VERBOSE_WA_LOGS) return;
   const ts = new Date().toTimeString().slice(0, 8);
-  console.log(`${ts} [INFO] [Baileys#${MERCHANT_ID}] ${msg}`, ...rest);
+  console.log(`${ts} [INFO] [Bridge#${MERCHANT_ID}] ${msg}`, ...rest);
 }
 
 function logWarn(msg, ...rest) {
   const ts = new Date().toTimeString().slice(0, 8);
-  console.warn(`${ts} [WARN] [Baileys#${MERCHANT_ID}] ${msg}`, ...rest);
+  console.warn(`${ts} [WARN] [Bridge#${MERCHANT_ID}] ${msg}`, ...rest);
 }
 
 function unlinkSafe(filePath) {
@@ -131,6 +132,9 @@ async function getInternal(endpoint, timeoutMs = 10000) {
   }
 }
 
+let healthPort = 0;
+let wsConnectionState = "starting";
+
 let lastState = {
   status: "STARTING",
   connected: false,
@@ -139,24 +143,54 @@ let lastState = {
   qr_available: false,
   qr_data: "",
   pairing_code: "",
-  message: "Connecting to WhatsApp via Baileys...",
+  ws_open: false,
+  ws_ready_state: null,
+  connection_state: wsConnectionState,
+  heartbeat_at: new Date().toISOString(),
+  health_url: "",
+  message: "Connecting via Solabort Cloud Bridge...",
 };
 
+function getSocketHealth() {
+  const wsOpen = Boolean(activeSock?.ws?.isOpen === true);
+  const wsReadyState = activeSock?.ws?.socket?.readyState ?? null;
+  return {
+    ws_open: wsOpen && wsReadyState === 1,
+    ws_ready_state: wsReadyState,
+    connection_state: wsConnectionState,
+  };
+}
+
 function writeSessionState(status, message, opts = {}) {
-  const clearQr = ["ONLINE", "STOPPED", "DISCONNECTED", "OFFLINE"].includes(status);
+  const clearQr = ["ONLINE", "STOPPED", "DISCONNECTED", "OFFLINE", "RECONNECTING"].includes(status);
+  const clearLine = ["DISCONNECTED", "STOPPED"].includes(status);
+  const health = getSocketHealth();
+  const wsOpen = opts.wsOpen !== undefined ? Boolean(opts.wsOpen) : (status === "ONLINE" ? health.ws_open : false);
+  const wsReadyState = opts.wsReadyState !== undefined ? opts.wsReadyState : health.ws_ready_state;
+  const heartbeatAt = new Date().toISOString();
+  const healthUrl = healthPort ? `http://127.0.0.1:${healthPort}` : "";
+  const rawJid = opts.phoneJid !== undefined ? opts.phoneJid : (clearLine ? "" : (activeSock?.user?.id || ""));
+  const connectedPhone = clearLine ? "" : jidToPhone(rawJid);
   const payload = {
     status,
-    connected: status === "ONLINE",
+    connected: status === "ONLINE" && wsOpen,
     engine: "baileys",
     headless: true,
     qr_available: clearQr ? false : Boolean(opts.qrAvailable ?? lastState.qr_available),
     qr_data: clearQr ? "" : String(opts.qrData ?? lastState.qr_data ?? ""),
     pairing_code: clearQr ? "" : String(opts.pairingCode ?? lastState.pairing_code ?? ""),
+    connected_phone: connectedPhone,
+    bot_phone: connectedPhone,
     message: String(message || ""),
     pid: ["STOPPED", "OFFLINE", "DISCONNECTED"].includes(status) ? null : process.pid,
     merchant_id: MERCHANT_ID,
     merchant_email: MERCHANT_EMAIL,
-    updated_at: new Date().toISOString(),
+    ws_open: wsOpen,
+    ws_ready_state: wsReadyState,
+    connection_state: wsConnectionState,
+    heartbeat_at: heartbeatAt,
+    health_url: healthUrl,
+    updated_at: heartbeatAt,
   };
   lastState = payload;
   try {
@@ -172,7 +206,13 @@ function writeSessionState(status, message, opts = {}) {
     message: payload.message,
     pid: payload.pid,
     pairing_code: payload.pairing_code,
-    phone_jid: opts.phoneJid || "",
+    phone_jid: rawJid || "",
+    connected_phone: connectedPhone,
+    bot_phone: connectedPhone,
+    ws_open: payload.ws_open,
+    ws_ready_state: payload.ws_ready_state,
+    heartbeat_at: payload.heartbeat_at,
+    health_url: payload.health_url,
   }).catch(() => {});
 }
 
@@ -235,11 +275,13 @@ function trackSentId(id) {
 function unwrapMessageContent(msgObj) {
   if (!msgObj || typeof msgObj !== "object") return {};
   let cur = msgObj;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 6; i++) {
     if (cur.ephemeralMessage?.message) cur = cur.ephemeralMessage.message;
     else if (cur.viewOnceMessage?.message) cur = cur.viewOnceMessage.message;
     else if (cur.viewOnceMessageV2?.message) cur = cur.viewOnceMessageV2.message;
     else if (cur.documentWithCaptionMessage?.message) cur = cur.documentWithCaptionMessage.message;
+    else if (cur.deviceSentMessage?.message) cur = cur.deviceSentMessage.message;
+    else if (cur.associatedChildMessage?.message) cur = cur.associatedChildMessage.message;
     else break;
   }
   return cur;
@@ -258,8 +300,12 @@ function extractTextFromContent(content) {
   return "";
 }
 
+function isLidJid(jid) {
+  return String(jid || "").trim().toLowerCase().endsWith("@lid");
+}
+
 function jidToPhone(jid) {
-  if (!jid) return "";
+  if (!jid || isLidJid(jid)) return "";
   const bare = String(jid).split("@")[0].split(":")[0].replace(/\D/g, "");
   return bare ? `+${bare}` : "";
 }
@@ -315,6 +361,8 @@ async function sendTextAndOptionalVoice(sock, remoteJid, replyText, voiceFilePat
 
 let activeSock = null;
 let pollarInterval = null;
+let heartbeatInterval = null;
+let healthServer = null;
 let loginTimeoutHandle = null;
 let pairingTimeoutHandle = null;
 let shuttingDown = false;
@@ -327,6 +375,10 @@ function stopTimers() {
     clearInterval(pollarInterval);
     pollarInterval = null;
   }
+  if (heartbeatInterval) {
+    clearInterval(heartbeatInterval);
+    heartbeatInterval = null;
+  }
   if (loginTimeoutHandle) {
     clearTimeout(loginTimeoutHandle);
     loginTimeoutHandle = null;
@@ -337,26 +389,99 @@ function stopTimers() {
   }
 }
 
+function startHealthServer() {
+  if (healthServer) return;
+  try {
+    healthServer = http.createServer(async (req, res) => {
+      try {
+        if (INTERNAL_SECRET) {
+          const provided = String(req.headers["x-baileys-secret"] || "").trim();
+          if (provided !== INTERNAL_SECRET) {
+            res.writeHead(401, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: false, error: "unauthorized" }));
+            return;
+          }
+        }
+        const urlPath = (req.url || "/").split("?")[0];
+        if (urlPath !== "/health" && urlPath !== "/probe") {
+          res.writeHead(404, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "not_found" }));
+          return;
+        }
+        const h = getSocketHealth();
+        let probeOk = false;
+        if (h.ws_open && activeSock) {
+          try {
+            await Promise.race([
+              activeSock.query({ tag: "iq", attrs: { to: "@s.whatsapp.net", type: "get", xmlns: "w:p" } }),
+              new Promise((_, reject) => setTimeout(() => reject(new Error("probe_timeout")), 3500)),
+            ]);
+            probeOk = true;
+          } catch {
+            probeOk = false;
+          }
+        }
+        const ok = Boolean(h.ws_open && probeOk);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            ok,
+            ws_open: h.ws_open,
+            ws_ready_state: h.ws_ready_state,
+            probe_ok: probeOk,
+            connection_state: h.connection_state,
+            pid: process.pid,
+            ever_opened: everOpened,
+            heartbeat_at: new Date().toISOString(),
+          })
+        );
+      } catch (err) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: err?.message || "probe_failed" }));
+      }
+    });
+    healthServer.listen(0, "127.0.0.1", () => {
+      const addr = healthServer?.address();
+      if (addr && typeof addr === "object" && addr.port) {
+        healthPort = Number(addr.port);
+      }
+    });
+    healthServer.on("error", (err) => {
+      logWarn("Health server error: %s", err?.message || err);
+    });
+  } catch (err) {
+    logWarn("Could not start health server: %s", err?.message || err);
+  }
+}
+
 function shutdown(reason = "Stopped by user") {
   if (shuttingDown) return;
   shuttingDown = true;
+  wsConnectionState = "stopped";
   stopTimers();
   unlinkSafe(QR_FILE);
-  writeSessionState("STOPPED", reason, { qrAvailable: false, qrData: "", pairingCode: "" });
+  writeSessionState("STOPPED", reason, { qrAvailable: false, qrData: "", pairingCode: "", wsOpen: false });
   try {
     activeSock?.ws?.close();
+  } catch {
+    // Ignore
+  }
+  try {
+    healthServer?.close();
   } catch {
     // Ignore
   }
   setTimeout(() => process.exit(0), 250);
 }
 
-process.on("SIGINT", () => shutdown("WhatsApp Baileys worker stopped."));
-process.on("SIGTERM", () => shutdown("WhatsApp Baileys worker stopped."));
+process.on("SIGINT", () => shutdown("Encrypted WhatsApp session stopped."));
+process.on("SIGTERM", () => shutdown("Encrypted WhatsApp session stopped."));
 
 async function startSocket() {
   if (shuttingDown) return;
-  writeSessionState("STARTING", "Initializing Baileys protocol socket...");
+  startHealthServer();
+  wsConnectionState = "connecting";
+  writeSessionState("STARTING", "Initializing Solabort Cloud Bridge...", { wsOpen: false });
 
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
   const version = await getCachedBaileysVersion();
@@ -458,7 +583,7 @@ async function startSocket() {
           pairingCode: lastState.pairing_code,
         });
       } catch (err) {
-        logWarn("Failed rendering Baileys QR PNG: %s", err?.message || err);
+        logWarn("Failed rendering QR PNG: %s", err?.message || err);
         writeSessionState("NEEDS_QR", "Scan the QR code in your Dashboard with WhatsApp -> Linked Devices.", {
           qrAvailable: false,
           qrData: qr,
@@ -473,6 +598,7 @@ async function startSocket() {
     if (connection === "open") {
       everOpened = true;
       reconnectAttempts = 0;
+      wsConnectionState = "open";
       if (loginTimeoutHandle) {
         clearTimeout(loginTimeoutHandle);
         loginTimeoutHandle = null;
@@ -482,17 +608,57 @@ async function startSocket() {
         pairingTimeoutHandle = null;
       }
       unlinkSafe(QR_FILE);
-      log("WhatsApp Baileys session ONLINE (user=%s)", sock.user?.id || "unknown");
+      log("WhatsApp bridge session ONLINE (user=%s)", sock.user?.id || "unknown");
+      const openReadyState = sock?.ws?.socket?.readyState ?? 1;
+      const openIsOpen = sock?.ws?.isOpen === true && openReadyState === 1;
       writeSessionState(
-        "ONLINE",
-        "WhatsApp Web is authenticated via Baileys and actively listening.",
+        openIsOpen ? "ONLINE" : "RECONNECTING",
+        openIsOpen
+          ? "Online - WhatsApp Live and actively listening."
+          : "WhatsApp socket opened without active WebSocket. Reconnecting...",
         {
           qrAvailable: false,
           qrData: "",
           pairingCode: "",
           phoneJid: sock.user?.id || "",
+          wsOpen: openIsOpen,
+          wsReadyState: openReadyState,
         }
       );
+
+      if (heartbeatInterval) clearInterval(heartbeatInterval);
+      heartbeatInterval = setInterval(() => {
+        if (shuttingDown || activeSock !== sock) return;
+        const wsOpenNow = Boolean(sock?.ws?.isOpen === true && sock?.ws?.socket?.readyState === 1);
+        const rsNow = sock?.ws?.socket?.readyState ?? null;
+        if (wsOpenNow) {
+          writeSessionState(
+            "ONLINE",
+            "Online - WhatsApp Live and actively listening.",
+            {
+              qrAvailable: false,
+              qrData: "",
+              pairingCode: "",
+              phoneJid: sock.user?.id || "",
+              wsOpen: true,
+              wsReadyState: rsNow,
+            }
+          );
+        } else if (wsConnectionState === "open") {
+          wsConnectionState = "reconnecting";
+          writeSessionState(
+            "RECONNECTING",
+            "WhatsApp socket dropped. Reconnecting...",
+            {
+              qrAvailable: false,
+              qrData: "",
+              pairingCode: "",
+              wsOpen: false,
+              wsReadyState: rsNow,
+            }
+          );
+        }
+      }, 10000);
 
       if (pollarInterval) clearInterval(pollarInterval);
       let pollarPollInFlight = false;
@@ -526,11 +692,16 @@ async function startSocket() {
         clearInterval(pollarInterval);
         pollarInterval = null;
       }
+      if (heartbeatInterval) {
+        clearInterval(heartbeatInterval);
+        heartbeatInterval = null;
+      }
       const statusCode = lastDisconnect?.error?.output?.statusCode;
       const errMsg = lastDisconnect?.error?.message || "Connection closed";
 
       if (statusCode === DisconnectReason.loggedOut) {
         logWarn("WhatsApp device logged out (401). Clearing auth state.");
+        wsConnectionState = "logged_out";
         shuttingDown = true;
         stopTimers();
         unlinkSafe(QR_FILE);
@@ -539,6 +710,8 @@ async function startSocket() {
           qrAvailable: false,
           qrData: "",
           pairingCode: "",
+          wsOpen: false,
+          wsReadyState: 3,
         });
         setTimeout(() => process.exit(0), 250);
         return;
@@ -546,17 +719,34 @@ async function startSocket() {
 
       const isRestartRequired = statusCode === DisconnectReason.restartRequired || statusCode === 515;
       if (reconnectAttempts >= 8) {
-        logWarn("Max Baileys reconnect attempts reached (%s).", errMsg);
+        logWarn("Max bridge reconnect attempts reached (%s).", errMsg);
+        wsConnectionState = "offline";
         shuttingDown = true;
         stopTimers();
         unlinkSafe(QR_FILE);
-        writeSessionState("OFFLINE", `Baileys connection lost: ${errMsg}`, { qrAvailable: false });
+        writeSessionState("OFFLINE", `WhatsApp bridge connection lost: ${errMsg}`, {
+          qrAvailable: false,
+          wsOpen: false,
+          wsReadyState: 3,
+        });
         setTimeout(() => process.exit(1), 250);
         return;
       }
 
       reconnectAttempts += 1;
+      wsConnectionState = "reconnecting";
       const backoffMs = isRestartRequired ? 500 : Math.min(15000, reconnectAttempts * 2000);
+      writeSessionState(
+        "RECONNECTING",
+        `WhatsApp socket closed. Reconnecting (${reconnectAttempts}/8)...`,
+        {
+          qrAvailable: false,
+          qrData: "",
+          pairingCode: "",
+          wsOpen: false,
+          wsReadyState: sock?.ws?.socket?.readyState ?? 3,
+        }
+      );
       log("Socket closed (code=%s: %s). Reconnecting in %dms (attempt %d/8)...", statusCode, errMsg, backoffMs, reconnectAttempts);
       setTimeout(() => {
         startSocket().catch((reErr) => logWarn("Reconnect error: %s", reErr?.message || reErr));
@@ -567,18 +757,20 @@ async function startSocket() {
   sock.ev.on("messages.upsert", async ({ messages, type }) => {
     if (shuttingDown || type !== "notify" || !Array.isArray(messages)) return;
     const ownJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : "";
-    const ownLid = sock.user?.lid ? jidNormalizedUser(sock.user.lid) : "";
+    const rawOwnLid = sock.user?.lid || sock.authState?.creds?.me?.lid || "";
+    const ownLid = rawOwnLid ? jidNormalizedUser(rawOwnLid) : "";
 
     for (const msg of messages) {
       try {
         if (!msg?.message || !msg?.key?.remoteJid) continue;
         const remoteJid = msg.key.remoteJid;
+        const normalizedRemoteJid = jidNormalizedUser(remoteJid) || remoteJid;
         if (remoteJid === "status@broadcast") continue;
         if (msg.key.id && sentMessageIds.has(msg.key.id)) continue;
 
         const isGroup = remoteJid.endsWith("@g.us");
         const fromMe = Boolean(msg.key.fromMe);
-        const isSelfChat =
+        let isSelfChat =
           !isGroup &&
           Boolean(
             (ownJid && areJidsSameUser(remoteJid, ownJid)) ||
@@ -590,14 +782,29 @@ async function startSocket() {
         const hasImage = Boolean(content.imageMessage);
         if (!text && !hasImage) continue;
 
-        const isExplicitCommand = text.startsWith("!") || text.startsWith("/");
-        if (fromMe && !isSelfChat && !isExplicitCommand) continue;
-
-        const senderJid = fromMe
+        let senderJid = fromMe
           ? (ownJid || msg.key.participantAlt || msg.key.remoteJidAlt || remoteJid)
           : (isGroup
               ? msg.key.participantAlt || msg.key.participant || remoteJid
               : msg.key.remoteJidAlt || remoteJid);
+
+        if (isLidJid(senderJid)) {
+          try {
+            const mappedPn = await sock.signalRepository?.lidMapping?.getPNForLID?.(senderJid);
+            if (mappedPn && !isLidJid(mappedPn)) {
+              senderJid = jidNormalizedUser(mappedPn) || mappedPn;
+            }
+          } catch {
+            // Non-fatal: keep @lid JID cleanly
+          }
+        }
+        if (!isSelfChat && !isGroup && fromMe && ownJid && senderJid && areJidsSameUser(senderJid, ownJid)) {
+          isSelfChat = true;
+        }
+
+        const isExplicitCommand = text.startsWith("!") || text.startsWith("/");
+        if (fromMe && !isSelfChat && !isExplicitCommand) continue;
+
         const senderPhone = jidToPhone(senderJid);
         const pushName = String(msg.pushName || "").trim();
 
@@ -620,7 +827,7 @@ async function startSocket() {
 
         const resp = await postInternal("/api/internal/baileys/inbound", {
           merchant_id: MERCHANT_ID,
-          remote_jid: remoteJid,
+          remote_jid: normalizedRemoteJid,
           sender_jid: senderJid,
           sender_phone: senderPhone,
           push_name: pushName,
@@ -632,13 +839,22 @@ async function startSocket() {
         }, 30000);
 
         if (resp?.reply_text) {
-          await sendTextAndOptionalVoice(
+          const sentPrimary = await sendTextAndOptionalVoice(
             sock,
-            remoteJid,
+            normalizedRemoteJid,
             resp.reply_text,
             resp.voice_file_path || "",
             resp.typing_delay_ms || 1400
           );
+          if (!sentPrimary && senderJid && senderJid !== normalizedRemoteJid) {
+            await sendTextAndOptionalVoice(
+              sock,
+              senderJid,
+              resp.reply_text,
+              resp.voice_file_path || "",
+              resp.typing_delay_ms || 1400
+            );
+          }
         }
       } catch (msgErr) {
         logWarn("Inbound message processing error: %s", msgErr?.message || msgErr);
@@ -648,7 +864,7 @@ async function startSocket() {
 }
 
 startSocket().catch((err) => {
-  logWarn("Fatal Baileys worker error: %s", err?.message || err);
-  writeSessionState("OFFLINE", `Baileys startup error: ${err?.message || err}`, { qrAvailable: false });
+  logWarn("Fatal WhatsApp bridge error: %s", err?.message || err);
+  writeSessionState("OFFLINE", `WhatsApp bridge startup error: ${err?.message || err}`, { qrAvailable: false });
   process.exit(1);
 });

@@ -1,6 +1,6 @@
 """
 otp_delivery.py
-Outbound multi-channel OTP & password-reset delivery module for HivePay.
+Outbound multi-channel OTP & password-reset delivery module for Solabort.
 Supports:
   1. Resend Email API (`RESEND_API_KEY`, `RESEND_FROM_EMAIL`)
   2. Standard SMTP Email (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`)
@@ -20,12 +20,12 @@ import urllib.error
 import urllib.request
 from typing import Any, Dict, List
 
-logger = logging.getLogger("HivePayOTP")
+logger = logging.getLogger("SolabortOTP")
 
 
 def _post_json(url: str, payload: Dict[str, Any], headers: Dict[str, str] | None = None, timeout: float = 8.0) -> tuple[int, str]:
     body = json.dumps(payload).encode("utf-8")
-    req_headers = {"Content-Type": "application/json", "User-Agent": "HivePay/1.0"}
+    req_headers = {"Content-Type": "application/json", "User-Agent": "Solabort/1.0"}
     if headers:
         req_headers.update(headers)
     req = urllib.request.Request(url, data=body, headers=req_headers, method="POST")
@@ -36,15 +36,15 @@ def _post_json(url: str, payload: Dict[str, Any], headers: Dict[str, str] | None
 def _build_message_copy(code: str, purpose: str) -> tuple[str, str]:
     clean_purpose = (purpose or "verification").strip().lower()
     if clean_purpose == "password_reset":
-        subject = "HivePay Password Reset Code"
+        subject = "Solabort Password Reset Code"
         text = (
-            f"Your HivePay password recovery code is: {code}\n"
+            f"Your Solabort password recovery code is: {code}\n"
             f"It expires in 15 minutes. Never share this code with anyone."
         )
     else:
-        subject = "HivePay Phone Verification Code"
+        subject = "Solabort Phone Verification Code"
         text = (
-            f"Your HivePay verification code is: {code}\n"
+            f"Your Solabort verification code is: {code}\n"
             f"Enter this code on the sign-up page within 15 minutes."
         )
     return subject, text
@@ -71,7 +71,7 @@ def deliver_otp(
 
     # 1. Resend Email API
     resend_key = os.getenv("RESEND_API_KEY", "").strip()
-    resend_from = os.getenv("RESEND_FROM_EMAIL", "").strip() or "HivePay <onboarding@resend.dev>"
+    resend_from = os.getenv("RESEND_FROM_EMAIL", "").strip() or "Solabort <onboarding@resend.dev>"
     if resend_key and clean_email:
         channels_attempted.append("resend_email")
         try:
@@ -97,7 +97,7 @@ def deliver_otp(
     smtp_port = int(os.getenv("SMTP_PORT", "587").strip() or "587")
     smtp_user = os.getenv("SMTP_USER", "").strip()
     smtp_pass = os.getenv("SMTP_PASS", "").strip()
-    smtp_from = os.getenv("SMTP_FROM", "").strip() or smtp_user or "no-reply@hivepay.local"
+    smtp_from = os.getenv("SMTP_FROM", "").strip() or smtp_user or "no-reply@solabort.local"
     if smtp_host and clean_email and "resend_email" not in channels_succeeded:
         channels_attempted.append("smtp_email")
         try:
@@ -123,7 +123,7 @@ def deliver_otp(
 
     # 3. Termii SMS / WhatsApp Gateway
     termii_key = os.getenv("TERMII_API_KEY", "").strip()
-    termii_sender = os.getenv("TERMII_SENDER_ID", "HivePay").strip() or "HivePay"
+    termii_sender = os.getenv("TERMII_SENDER_ID", "Solabort").strip() or "Solabort"
     termii_channel = os.getenv("TERMII_CHANNEL", "dnd").strip() or "dnd"
     if termii_key and clean_phone:
         channels_attempted.append("termii_sms")

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   HivePay Web Portal — Modular Client Application
+   Solabort Web Portal - Modular Client Application
    ========================================================================== */
 
 let authToken = localStorage.getItem('hivepay_session_token') || '';
@@ -16,11 +16,19 @@ let profVerifiedPhoneToken = '';
 let profVerifiedPhoneKey = '';
 let activePage = 'overview';
 let waPollTimer = null;
+let waReverifyHold = null;
+let activeWaPairingTab = null;
+let waTabUserPinned = false;
+let prevWaPairingStatus = '';
+let prevWaConnected = false;
 let lastQrUrl = null;
-let runtimeInfo = { solana_cluster: 'devnet', is_devnet: true, usdc_mint: '' };
+let runtimeInfo = { solana_cluster: 'devnet', is_devnet: true, usdc_mint: '', whatsapp_number: '2349134105732' };
 let googleAuthConfig = null;
 let confirmModalCallback = null;
 let confirmModalLastFocus = null;
+let authModalLastFocus = null;
+let pendingBootAuthNotice = null;
+let activePreviewScenario = 'buy';
 let dirtyOptions = false;
 let dirtyPaystack = false;
 let latestOrdersForExport = [];
@@ -35,9 +43,12 @@ let sseReconnectAttempts = 0;
 let seenPendingSignIds = new Set();
 let dismissedPendingSignIds = new Set();
 let pendingSignSeeded = false;
+let seenIncomingMsgIds = new Set();
+let incomingMsgSeeded = false;
 let notifPopoverOpen = false;
 let notifReadVersion = 0;
 let lastNotifVersion = 0;
+let pendingNotifOnboardPrompt = false;
 let swRegistrationPromise = null;
 let webPushSubscribed = false;
 let activeDepositTab = 'wallet';
@@ -74,6 +85,111 @@ function resolvePageFromPath() {
     if (p === '/dashboard/faq' || p === '/dashboard/qa') return 'faq';
     if (p === '/dashboard/admin' || p === '/admin') return 'admin';
     return 'overview';
+}
+
+function hasMerchantAccess(data = currentDash) {
+    if (!data) return false;
+    return Boolean(
+        data.is_licensed
+        || data.merchant_unlocked
+        || data.is_admin
+        || (data.subscription && data.subscription.is_valid)
+    );
+}
+
+function applyTierUi(data) {
+    const merchantOk = hasMerchantAccess(data);
+    const sub = data && data.subscription;
+    const isAdmin = !!(data && data.is_admin);
+    const modePrefix = runtimeInfo.is_devnet ? 'Sandbox' : 'Live';
+
+    const kpiLic = document.getElementById('kpi-license');
+    if (kpiLic) {
+        if (isAdmin) {
+            kpiLic.innerText = 'Permanent';
+        } else if (sub && sub.is_valid) {
+            kpiLic.innerText = Number(sub.plan_days) === 1
+                ? '1D (24h)'
+                : `${sub.plan_days}D (${sub.days_left}d)`;
+        } else {
+            kpiLic.innerText = 'Free';
+        }
+    }
+
+    const navPill = document.getElementById('nav-license-tier-pill');
+    if (navPill) {
+        if (isAdmin) {
+            navPill.innerText = 'Lifetime';
+            navPill.className = 'mono hp-badge hp-badge-accent hp-nav-pill';
+        } else if (sub && sub.is_valid) {
+            navPill.innerText = Number(sub.plan_days) === 1 ? '1D' : 'Pro';
+            navPill.className = 'mono hp-badge hp-badge-accent hp-nav-pill';
+        } else {
+            navPill.innerText = 'Free';
+            navPill.className = 'mono hp-badge hp-nav-pill';
+        }
+    }
+
+    const planBadge = document.getElementById('license-plan-status-badge');
+    if (planBadge) {
+        if (isAdmin) {
+            planBadge.innerText = 'Permanent Lifetime Access';
+            planBadge.className = 'mono hp-badge hp-badge-accent text-[11px]';
+        } else if (sub && sub.is_valid) {
+            const pd = Number(sub.plan_days || 0);
+            if (pd === 1) {
+                planBadge.innerText = `1-Day Trial (1D · ${sub.hours_left || 24}h left)`;
+            } else if (pd >= 30) {
+                planBadge.innerText = `30-Day Pro (${pd}D · ${sub.days_left}d left)`;
+            } else {
+                planBadge.innerText = `${pd}-Day Active (${pd}D · ${sub.days_left}d left)`;
+            }
+            planBadge.className = 'mono hp-badge hp-badge-accent text-[11px]';
+        } else {
+            planBadge.innerText = 'Free Tier (Student & P2P)';
+            planBadge.className = 'mono hp-badge text-[11px]';
+        }
+    }
+
+    const admLifeBanner = document.getElementById('license-admin-lifetime-banner');
+    if (admLifeBanner) admLifeBanner.classList.toggle('hidden', !isAdmin);
+    const admTrialCard = document.getElementById('admin-trial-generator-card');
+    if (admTrialCard) admTrialCard.classList.toggle('hidden', !isAdmin);
+    renderActiveLicenseCard(data);
+    renderLicenseHistory(data);
+    updatePendingLicenseButton();
+
+    [
+        ['wa-merchant-controls', 'wa-license-notice'],
+        ['paystack-merchant-controls', 'paystack-license-notice'],
+        ['options-merchant-controls', 'options-license-notice'],
+    ].forEach(([ctrlId, noticeId]) => {
+        const ctrl = document.getElementById(ctrlId);
+        const notice = document.getElementById(noticeId);
+        if (ctrl) ctrl.classList.toggle('hidden', !merchantOk);
+        if (notice) notice.classList.toggle('hidden', merchantOk);
+    });
+
+    if (!merchantOk) {
+        stopWhatsAppPolling();
+        const rBadge = document.getElementById('kpi-routing-badge');
+        const rSub = document.getElementById('kpi-routing-sub');
+        const waBadge = document.getElementById('kpi-wa-badge');
+        const waMsg = document.getElementById('kpi-wa-msg');
+        const waDot = document.getElementById('menu-wa-dot');
+        const telText = document.getElementById('telemetry-text');
+        if (rBadge) rBadge.innerHTML = '<span class="hp-dot hp-dot-muted"></span><span>Merchant only</span>';
+        if (rSub) rSub.innerText = 'Requires a merchant license';
+        if (waBadge) waBadge.innerHTML = '<span class="hp-dot hp-dot-muted"></span><span>Merchant only</span>';
+        if (waMsg) waMsg.innerText = 'Requires a merchant license';
+        if (waDot) waDot.className = 'hp-dot hp-dot-muted';
+        if (telText) telText.innerText = `${modePrefix} · Free Web`;
+    }
+}
+
+function isProtectedAppPath(pathname = window.location.pathname) {
+    const p = String(pathname || '/').replace(/\/+$/, '').toLowerCase() || '/';
+    return p === '/portal' || p === '/admin' || p === '/dashboard' || p.startsWith('/dashboard/');
 }
 
 function navigatePage(pageKey, pushUrl = true) {
@@ -136,19 +252,23 @@ function navigatePage(pageKey, pushUrl = true) {
 
     closeMobileMenu();
 
-    if (entry.paneId === 'dpane-wa') {
+    if (entry.paneId === 'dpane-wa' && hasMerchantAccess(currentDash)) {
         pollMyWhatsAppStatus(false);
         startWhatsAppPolling();
     } else {
         stopWhatsAppPolling();
     }
 
-    if (entry.paneId === 'dpane-paystack') {
+    if (entry.paneId === 'dpane-paystack' && hasMerchantAccess(currentDash)) {
         loadPaystackBanks();
     }
 
     if (entry.paneId === 'dpane-admin') {
         loadAdminOverview(false);
+    }
+
+    if (entry.paneId === 'dpane-license' && isAdmin) {
+        loadAdminTrialKeys();
     }
 
     if (entry.paneId === 'dpane-playground') {
@@ -191,6 +311,10 @@ function toggleMobileMenu() {
 window.addEventListener('popstate', () => {
     if (currentDash) {
         navigatePage(resolvePageFromPath(), false);
+    } else if (isProtectedAppPath()) {
+        openAuthModal('login');
+    } else {
+        closeAuthModal(false);
     }
 });
 
@@ -239,11 +363,19 @@ async function loadRuntimeInfo() {
         }
         if (!rtRes.ok) return;
         const info = await rtRes.json();
+        const waDigits = String(info.whatsapp_number || runtimeInfo.whatsapp_number || '2349134105732').replace(/\D/g, '') || '2349134105732';
         runtimeInfo = {
+            ...runtimeInfo,
             solana_cluster: (info.solana_cluster || 'devnet').toLowerCase(),
             is_devnet: info.is_devnet !== false,
             usdc_mint: info.usdc_mint || runtimeInfo.usdc_mint || '',
+            whatsapp_number: waDigits,
+            bot_phone: info.bot_phone || `+${waDigits}`,
         };
+        const heroBotBtn = document.getElementById('btn-hero-try-bot');
+        if (heroBotBtn) {
+            heroBotBtn.href = `https://wa.me/${waDigits}?text=Hi%20Solabort%2C%20I%20want%20to%20start`;
+        }
         updateEnvironmentBanner(runtimeInfo.solana_cluster, runtimeInfo.is_devnet);
     } catch (e) {
         updateEnvironmentBanner('devnet', true);
@@ -258,6 +390,13 @@ function updateEnvironmentBanner(cluster, isDevnet) {
 
     if (badge) {
         badge.innerText = devMode ? 'Devnet' : 'Mainnet';
+    }
+    const previewCluster = document.getElementById('preview-cluster-label');
+    if (previewCluster) {
+        previewCluster.textContent = devMode ? 'Devnet' : 'Mainnet';
+    }
+    if (!currentDash && document.getElementById('preview-chat-log')) {
+        selectPreviewScenario(activePreviewScenario, false);
     }
     if (banner) {
         banner.className = 'sr-only';
@@ -283,6 +422,7 @@ async function withButtonBusy(btnOrEl, asyncFn) {
     const labelText = (el.textContent || '').trim() || 'Working...';
 
     el.dataset.hpBusy = '1';
+    delete el.dataset.hpLockDisabled;
     el.disabled = true;
     el.setAttribute('aria-busy', 'true');
     el.innerHTML = `<span class="hp-spinner" aria-hidden="true"></span><span>${escapeHtml(labelText)}</span>`;
@@ -290,7 +430,15 @@ async function withButtonBusy(btnOrEl, asyncFn) {
         return await asyncFn();
     } finally {
         el.innerHTML = origHtml;
-        el.disabled = origDisabled;
+        const lockedState = el.dataset.hpLockDisabled;
+        if (lockedState === 'true') {
+            el.disabled = true;
+        } else if (lockedState === 'false') {
+            el.disabled = false;
+        } else {
+            el.disabled = origDisabled;
+        }
+        delete el.dataset.hpLockDisabled;
         el.removeAttribute('aria-busy');
         delete el.dataset.hpBusy;
     }
@@ -347,6 +495,210 @@ async function handleConfirmModalProceed() {
     }
 }
 
+function isAuthModalOpen() {
+    const modal = document.getElementById('auth-modal');
+    return Boolean(modal && !modal.classList.contains('hidden') && !modal.hidden);
+}
+
+function getAuthModalFocusables() {
+    const modal = document.getElementById('auth-modal');
+    if (!modal) return [];
+    return Array.from(modal.querySelectorAll(
+        'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+    )).filter(el => el.offsetParent !== null && !el.closest('.hidden'));
+}
+
+function openAuthModal(defaultTab = 'reg', opts = {}) {
+    const modal = document.getElementById('auth-modal');
+    const vAuth = document.getElementById('view-auth');
+    if (!modal) return;
+    if (!isAuthModalOpen()) {
+        authModalLastFocus = document.activeElement;
+    }
+    modal.hidden = false;
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    modal.setAttribute('aria-hidden', 'false');
+    if (vAuth) vAuth.classList.remove('hidden');
+    document.body.classList.add('hp-modal-open');
+
+    if (!opts.preserveErrors) {
+        ['err-register', 'err-login', 'err-reset'].forEach(id => {
+            const errEl = document.getElementById(id);
+            if (errEl) {
+                errEl.classList.add('hidden');
+                errEl.innerText = '';
+            }
+        });
+    }
+
+    const targetTab = (defaultTab === 'login' || defaultTab === 'reset') ? defaultTab : 'reg';
+    switchAuthTab(targetTab);
+
+    const focusId = targetTab === 'login'
+        ? 'login-identifier'
+        : (targetTab === 'reset' ? 'reset-identifier' : 'reg-name');
+    setTimeout(() => {
+        const focusEl = document.getElementById(focusId) || document.getElementById('btn-close-auth-modal');
+        if (focusEl && typeof focusEl.focus === 'function') {
+            try { focusEl.focus(); } catch (e) {}
+        }
+    }, 20);
+}
+
+function closeAuthModal(restoreFocus = true) {
+    const modal = document.getElementById('auth-modal');
+    if (modal) {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+        modal.setAttribute('aria-hidden', 'true');
+        modal.hidden = true;
+    }
+    document.body.classList.remove('hp-modal-open');
+
+    if (restoreFocus && !pendingBootAuthNotice) {
+        setAuthStatusBanner('');
+        if (!currentDash && isProtectedAppPath()) {
+            try { history.replaceState({}, '', '/'); } catch (e) {}
+        }
+    }
+
+    if (restoreFocus && authModalLastFocus && typeof authModalLastFocus.focus === 'function' && document.contains(authModalLastFocus)) {
+        try { authModalLastFocus.focus(); } catch (e) {}
+    }
+    authModalLastFocus = null;
+}
+
+/* ==========================================================================
+   Interactive Landing WhatsApp Showcase Preview (XSS-Safe DOM Rendering)
+   ========================================================================== */
+
+function getPublicPreviewHost() {
+    try {
+        const loc = window.location;
+        const host = String(loc.hostname || '').toLowerCase();
+        if (loc.origin && loc.origin !== 'null' && !host.endsWith('.railway.app')) {
+            return loc.origin.replace(/\/+$/, '');
+        }
+    } catch (e) {}
+    return 'https://solabort.vercel.app';
+}
+
+function getPreviewScenarios() {
+    const origin = getPublicPreviewHost();
+    const clusterLabel = runtimeInfo && runtimeInfo.is_devnet === false ? 'Mainnet' : 'Devnet';
+    return {
+        buy: {
+            command: 'Buy 0.1 SOL',
+            title: 'Order Created',
+            body: `Pay 0.1 SOL at ${origin}/pay/ord_sb8421 for instant confirmation.`,
+            meta: `Solana TX · ${clusterLabel} · 5xKp...9mQz`,
+        },
+        balance: {
+            command: 'Check my balance',
+            title: 'Merchant Treasury',
+            body: 'Option 1 Easy Wallet: 1.8500 SOL, 42.50 USDC, Bank T+1 NGN 148,000.',
+            meta: `${clusterLabel} · Live Sync`,
+        },
+        send: {
+            command: 'Send 0.05 SOL to @ada',
+            title: 'Phantom Sign Link',
+            body: `Approve 0.05 SOL transfer at ${origin}/sign/tx_49c1a2.`,
+            meta: 'Approved in Phantom · TX 3vRt...7wLn',
+        },
+        faucet: {
+            command: 'Give me test SOL',
+            title: 'Devnet Faucet Drip',
+            body: 'Added 0.5000 test SOL to your Easy Wallet on Devnet.',
+            meta: `${clusterLabel} · Balance 2.3500 SOL`,
+        },
+        help: {
+            command: 'What can you do?',
+            title: 'Solabort Chat Guide',
+            body: 'Just say "Buy 0.1 SOL", "Check my balance", "Send 0.05 SOL", or "Test SOL".',
+            meta: `WhatsApp Bot · ${clusterLabel}`,
+        },
+    };
+}
+
+function focusWhatsAppPreview() {
+    const frame = document.getElementById('landing-phone-preview');
+    if (frame) {
+        try { frame.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+        try { frame.focus({ preventScroll: true }); } catch (e) {}
+        frame.classList.add('hp-phone-frame-focus');
+        setTimeout(() => frame.classList.remove('hp-phone-frame-focus'), 1200);
+    }
+    selectPreviewScenario(activePreviewScenario || 'buy', true);
+}
+
+function selectPreviewScenario(key, animate = true) {
+    const scenarios = getPreviewScenarios();
+    const safeKey = Object.prototype.hasOwnProperty.call(scenarios, key) ? key : 'buy';
+    activePreviewScenario = safeKey;
+    const item = scenarios[safeKey];
+
+    document.querySelectorAll('[data-preview-scenario]').forEach(btn => {
+        const active = btn.getAttribute('data-preview-scenario') === safeKey;
+        btn.classList.toggle('hp-wa-pill-active', active);
+        btn.classList.toggle('hp-preview-pill-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+
+    const cmdEl = document.getElementById('landing-wa-cmd-preview');
+    if (cmdEl) {
+        cmdEl.textContent = item.command;
+    }
+
+    const log = document.getElementById('preview-chat-log');
+    if (!log) return;
+    log.textContent = '';
+
+    const userBubble = document.createElement('div');
+    userBubble.className = animate
+        ? 'hp-wa-msg-user mono hp-preview-msg-enter'
+        : 'hp-wa-msg-user mono';
+    userBubble.textContent = item.command;
+
+    const botBubble = document.createElement('div');
+    botBubble.className = animate
+        ? 'hp-wa-msg-bot hp-preview-msg-enter'
+        : 'hp-wa-msg-bot';
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'hp-wa-msg-title';
+    titleEl.textContent = item.title;
+
+    const bodyEl = document.createElement('div');
+    bodyEl.className = 'hp-wa-msg-body';
+    bodyEl.textContent = item.body;
+
+    const metaEl = document.createElement('div');
+    metaEl.className = 'hp-wa-msg-meta mono';
+    metaEl.textContent = item.meta;
+
+    botBubble.appendChild(titleEl);
+    botBubble.appendChild(bodyEl);
+    botBubble.appendChild(metaEl);
+
+    log.appendChild(userBubble);
+    log.appendChild(botBubble);
+}
+
+function replayPreviewScenario() {
+    const log = document.getElementById('preview-chat-log');
+    if (log) {
+        void log.offsetWidth;
+    }
+    selectPreviewScenario(activePreviewScenario, true);
+}
+
+function initWhatsAppShowcasePreview() {
+    if (document.getElementById('preview-chat-log')) {
+        selectPreviewScenario(activePreviewScenario, false);
+    }
+}
+
 document.addEventListener('click', (e) => {
     if (!notifPopoverOpen) return;
     const wrap = document.getElementById('notif-bell-wrap');
@@ -356,6 +708,12 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
+    const notifOnboardModal = document.getElementById('notif-onboard-modal');
+    if (e.key === 'Escape' && notifOnboardModal && !notifOnboardModal.classList.contains('hidden')) {
+        e.preventDefault();
+        closeNotifOnboardModal(true);
+        return;
+    }
     const qrModal = document.getElementById('deposit-qr-modal');
     if (e.key === 'Escape' && qrModal && !qrModal.classList.contains('hidden')) {
         e.preventDefault();
@@ -368,35 +726,61 @@ document.addEventListener('keydown', (e) => {
         return;
     }
     const modal = document.getElementById('confirm-modal');
-    if (!modal || modal.classList.contains('hidden')) {
+    if (modal && !modal.classList.contains('hidden')) {
         if (e.key === 'Escape') {
-            closeMobileMenu();
+            e.preventDefault();
+            closeConfirmModal();
+            return;
+        }
+        if (e.key === 'Tab') {
+            const focusables = getConfirmModalFocusables();
+            if (!focusables.length) return;
+            const first = focusables[0];
+            const last = focusables[focusables.length - 1];
+            if (e.shiftKey) {
+                if (document.activeElement === first || !modal.contains(document.activeElement)) {
+                    e.preventDefault();
+                    last.focus();
+                }
+            } else {
+                if (document.activeElement === last || !modal.contains(document.activeElement)) {
+                    e.preventDefault();
+                    first.focus();
+                }
+            }
+        }
+        return;
+    }
+
+    if (isAuthModalOpen()) {
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            closeAuthModal(true);
+            return;
+        }
+        if (e.key === 'Tab') {
+            const authModal = document.getElementById('auth-modal');
+            const focusables = getAuthModalFocusables();
+            if (!focusables.length) return;
+            const first = focusables[0];
+            const last = focusables[focusables.length - 1];
+            if (e.shiftKey) {
+                if (document.activeElement === first || (authModal && !authModal.contains(document.activeElement))) {
+                    e.preventDefault();
+                    last.focus();
+                }
+            } else {
+                if (document.activeElement === last || (authModal && !authModal.contains(document.activeElement))) {
+                    e.preventDefault();
+                    first.focus();
+                }
+            }
         }
         return;
     }
 
     if (e.key === 'Escape') {
-        e.preventDefault();
-        closeConfirmModal();
-        return;
-    }
-
-    if (e.key === 'Tab') {
-        const focusables = getConfirmModalFocusables();
-        if (!focusables.length) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (e.shiftKey) {
-            if (document.activeElement === first || !modal.contains(document.activeElement)) {
-                e.preventDefault();
-                last.focus();
-            }
-        } else {
-            if (document.activeElement === last || !modal.contains(document.activeElement)) {
-                e.preventDefault();
-                first.focus();
-            }
-        }
+        closeMobileMenu();
     }
 });
 
@@ -660,13 +1044,15 @@ function clearToast() {
     }
 }
 
-function showToast(msg, isError = false) {
+function showToast(msg, toneOrIsError = false) {
     const box = document.getElementById('dash-toast');
     if (!box) return;
     if (dashToastTimer) clearTimeout(dashToastTimer);
     if (dashToastFadeTimer) clearTimeout(dashToastFadeTimer);
 
-    const toneCls = isError ? 'hp-alert-danger' : 'hp-alert-accent';
+    const toneCls = toneOrIsError === 'info'
+        ? 'hp-alert-info'
+        : (toneOrIsError ? 'hp-alert-danger' : 'hp-alert-accent');
     box.className = `hp-toast flex items-center justify-between gap-3 rounded-lg px-4 py-2.5 text-xs font-medium ${toneCls}`;
     box.innerHTML = `<span>${escapeHtml(msg)}</span><button type="button" onclick="clearToast()" aria-label="Dismiss notification" class="shrink-0 opacity-75 hover:opacity-100 px-1 text-sm leading-none">&times;</button>`;
 
@@ -864,11 +1250,17 @@ function setupLiveDirtyListeners() {
     }
 }
 
+function normalizeBrandDisplayName(raw) {
+    const val = String(raw || '').trim();
+    if (!val || val.toLowerCase() === 'hivepay') return 'Solabort';
+    return val;
+}
+
 function updateLiveWhatsAppPreview() {
     const box = document.getElementById('wa-live-preview-box');
     if (!box) return;
 
-    const shopName = (document.getElementById('opt-display-name') ? document.getElementById('opt-display-name').value.trim() : '') || 'HivePay';
+    const shopName = normalizeBrandDisplayName(document.getElementById('opt-display-name') ? document.getElementById('opt-display-name').value : '');
     const rate = parseFloat(document.getElementById('opt-rate') ? document.getElementById('opt-rate').value : '93500') || 93500;
     const voiceOn = !!(document.getElementById('opt-voice') && document.getElementById('opt-voice').checked);
     const aiOn = !!(document.getElementById('opt-ai') && document.getElementById('opt-ai').checked);
@@ -879,20 +1271,20 @@ function updateLiveWhatsAppPreview() {
     const walletMode = document.getElementById('opt-wallet-modes') ? document.getElementById('opt-wallet-modes').value : 'both';
 
     const sampleNaira = (0.1 * rate).toLocaleString(undefined, { maximumFractionDigits: 0 });
-    let checkoutPreview = 'Manual OPay DM Lock (!confirm <id> required)';
+    let checkoutPreview = 'Manual Bank Transfer Lock (merchant confirmation required)';
     if (selectedPaymentMode === 'own_paystack') {
         checkoutPreview = 'Instant Paystack Checkout -> Auto SOL Release';
     } else if (selectedPaymentMode === 'platform_paystack_t1') {
-        checkoutPreview = 'HivePay Paystack API -> 1-Day Hold (T+1 Payout)';
+        checkoutPreview = 'Solabort Paystack API -> 1-Day Hold (T+1 Payout)';
     }
 
     const enabledChips = [
         aiOn ? 'AI Chat' : null,
         voiceOn ? 'Voice Receipts' : null,
         ocrOn ? 'Receipt OCR' : null,
-        buyOn ? '!buy Checkout' : null,
+        buyOn ? 'Naira Checkout' : null,
         bountyOn ? 'Bounties' : null,
-        p2pOn ? 'P2P !confirm' : null,
+        p2pOn ? 'Manual Confirm' : null,
     ].filter(Boolean);
 
     box.innerHTML = `
@@ -901,7 +1293,7 @@ function updateLiveWhatsAppPreview() {
             <span class="mono text-[11px] hp-text-muted">1 SOL &asymp; &#8358;${escapeHtml(Number(rate).toLocaleString())}</span>
         </div>
         <div class="space-y-2 pt-2 text-[11px] hp-text-secondary">
-            <p><strong class="hp-text">Customer sends:</strong> <code class="mono hp-accent-text">!buy 0.1</code></p>
+            <p><strong class="hp-text">Customer sends:</strong> <code class="mono hp-accent-text">Buy 0.1 SOL</code></p>
             <div class="rounded-lg border hp-divider p-3 hp-card">
                 <div class="font-semibold hp-text">${escapeHtml(shopName)} &bull; Order 0.1 SOL (&#8358;${escapeHtml(sampleNaira)})</div>
                 <div class="mt-1 hp-text-muted">Checkout: ${escapeHtml(checkoutPreview)}</div>
@@ -945,7 +1337,7 @@ function urlBase64ToUint8Array(base64String) {
     return outputArray;
 }
 
-async function registerHivePayServiceWorker() {
+async function registerSolabortServiceWorker() {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
     if (!swRegistrationPromise) {
         swRegistrationPromise = navigator.serviceWorker.register('/sw.js', { scope: '/' })
@@ -967,7 +1359,7 @@ async function syncChromePushSubscription(forceSubscribe = false) {
         return false;
     }
     try {
-        const reg = await registerHivePayServiceWorker();
+        const reg = await registerSolabortServiceWorker();
         if (!reg || !reg.pushManager) return false;
         const readyReg = await navigator.serviceWorker.ready.catch(() => reg);
         const pm = (readyReg && readyReg.pushManager) || reg.pushManager;
@@ -1049,6 +1441,42 @@ function playPendingSignChime() {
     } catch (e) {}
 }
 
+async function showSolabortSystemNotification(title, opts = {}) {
+    if (!isChromeNotifGranted()) return false;
+    const notifOpts = {
+        body: opts.body || '',
+        icon: '/favicon.ico',
+        badge: '/favicon.ico',
+        tag: opts.tag || `solabort-${Date.now()}`,
+        renotify: true,
+        requireInteraction: Boolean(opts.requireInteraction),
+        data: { url: opts.url || '/dashboard/transfers' },
+    };
+    try {
+        if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+            const reg = await registerSolabortServiceWorker();
+            const readyReg = reg ? (await navigator.serviceWorker.ready.catch(() => reg)) : null;
+            if (readyReg && typeof readyReg.showNotification === 'function') {
+                await readyReg.showNotification(title, notifOpts);
+                return true;
+            }
+        }
+    } catch (e) {}
+    try {
+        const n = new Notification(title, notifOpts);
+        n.onclick = () => {
+            try { window.focus(); } catch (e) {}
+            if (opts.url) {
+                try { window.open(opts.url, '_blank', 'noopener'); } catch (e) {}
+            }
+            try { n.close(); } catch (e) {}
+        };
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
 function fireChromeSignNotification(tx) {
     if (!isChromeNotifGranted() || !tx) return false;
     const txId = String(tx.id || '');
@@ -1062,22 +1490,13 @@ function fireChromeSignNotification(tx) {
             : `Approve Solana Transfer (${amt} SOL)`);
     const body = `${tx.memo ? tx.memo + ' · ' : ''}To: ${recip}. Click to review & sign in Phantom/Solflare.`;
     const targetUrl = tx.sign_url || `/sign/${encodeURIComponent(txId)}`;
-    try {
-        const n = new Notification(title, {
-            body,
-            icon: '/favicon.ico',
-            tag: `hivepay-sign-${txId || Date.now()}`,
-            requireInteraction: true,
-        });
-        n.onclick = () => {
-            try { window.focus(); } catch (e) {}
-            try { window.open(targetUrl, '_blank', 'noopener'); } catch (e) {}
-            try { n.close(); } catch (e) {}
-        };
-        return true;
-    } catch (e) {
-        return false;
-    }
+    showSolabortSystemNotification(title, {
+        body,
+        tag: `solabort-sign-${txId || Date.now()}`,
+        requireInteraction: true,
+        url: targetUrl,
+    });
+    return true;
 }
 
 function updateChromeNotifUi() {
@@ -1089,6 +1508,7 @@ function updateChromeNotifUi() {
     const helpEl = document.getElementById('chrome-notif-help-text');
 
     const supported = isChromeNotifSupported();
+    const secureOk = typeof window === 'undefined' || window.isSecureContext !== false;
     const perm = supported ? Notification.permission : 'unsupported';
     const optEnabled = isChromeNotifEnabledInSettings();
     const pendingList = getActivePendingSignatures();
@@ -1111,7 +1531,7 @@ function updateChromeNotifUi() {
     if (headerBtn) {
         const title = perm === 'granted'
             ? (pendingCount > 0 ? `${pendingCount} pending signature(s) awaiting approval` : 'Chrome Pop-Up Alerts Active')
-            : (perm === 'denied' ? 'Chrome Pop-Ups Blocked in Browser Settings' : 'Click to Enable Chrome Pop-Up Alerts');
+            : (perm === 'denied' ? 'Notifications Blocked in Browser Settings' : 'Click to Enable Chrome Pop-Up Alerts');
         headerBtn.title = title;
         headerBtn.setAttribute('aria-label', title);
     }
@@ -1120,6 +1540,9 @@ function updateChromeNotifUi() {
         if (!supported) {
             badge.innerText = 'Unsupported';
             badge.className = 'mono hp-badge hp-badge-danger text-[10px]';
+        } else if (!secureOk && perm !== 'granted') {
+            badge.innerText = 'HTTPS Required';
+            badge.className = 'mono hp-badge hp-badge-info text-[10px]';
         } else if (perm === 'granted' && optEnabled && webPushSubscribed) {
             badge.innerText = 'Push Active';
             badge.className = 'mono hp-badge hp-badge-accent text-[10px]';
@@ -1139,11 +1562,13 @@ function updateChromeNotifUi() {
     }
     if (enableBtn) {
         enableBtn.classList.toggle('hidden', !supported || perm === 'granted');
-        enableBtn.innerText = perm === 'denied' ? 'Unblock in Browser Lock Icon' : 'Enable Chrome Pop-Ups';
+        enableBtn.innerText = perm === 'denied' ? 'Unblock in Browser Settings' : 'Enable Chrome Pop-Ups';
     }
     if (helpEl) {
-        if (perm === 'denied') {
-            helpEl.innerText = 'Notifications are blocked. Allow them in browser site settings.';
+        if (!secureOk && perm !== 'granted') {
+            helpEl.innerText = 'Browser push pop-ups activate on HTTPS at solabort.vercel.app.';
+        } else if (perm === 'denied') {
+            helpEl.innerText = 'Notifications are blocked. Allow them in browser settings.';
         } else if (perm === 'granted' && webPushSubscribed) {
             helpEl.innerText = 'Background Chrome Push works even when dashboard tabs are closed.';
         } else if (perm === 'granted') {
@@ -1208,6 +1633,22 @@ function renderNotifPopover() {
     if (statusEl) {
         statusEl.innerText = `${pendingList.length} approval(s) · ${incomingList.length} message(s)`;
     }
+    const permNoteEl = document.getElementById('notif-popover-perm-note');
+    if (permNoteEl) {
+        const supported = isChromeNotifSupported();
+        const perm = supported ? Notification.permission : 'unsupported';
+        const secureOk = typeof window === 'undefined' || window.isSecureContext !== false;
+        if (supported && perm === 'denied') {
+            permNoteEl.innerText = 'Notifications are blocked. Allow them in browser settings.';
+            permNoteEl.className = 'border-b hp-divider px-3.5 py-2 text-[11px] hp-danger-text';
+        } else if (!secureOk && perm !== 'granted') {
+            permNoteEl.innerText = 'Push alerts activate on HTTPS at solabort.vercel.app.';
+            permNoteEl.className = 'border-b hp-divider px-3.5 py-2 text-[11px] hp-info-text';
+        } else {
+            permNoteEl.innerText = '';
+            permNoteEl.className = 'hidden border-b hp-divider px-3.5 py-2 text-[11px] hp-info-text';
+        }
+    }
     if (!listEl) return;
 
     const rows = [];
@@ -1250,11 +1691,36 @@ function closeNotifPopover() {
     if (btn) btn.setAttribute('aria-expanded', 'false');
 }
 
+function getNotifReadStorageKey() {
+    const mid = currentDash && currentDash.merchant && currentDash.merchant.id;
+    return mid ? `solabort_notif_read_version_${mid}` : '';
+}
+
+function loadNotifReadVersionFromStorage() {
+    const key = getNotifReadStorageKey();
+    if (!key) return 0;
+    try {
+        const raw = Number(localStorage.getItem(key) || '0');
+        return Number.isFinite(raw) && raw > 0 ? raw : 0;
+    } catch (e) {
+        return 0;
+    }
+}
+
+function saveNotifReadVersionToStorage(ver) {
+    const key = getNotifReadStorageKey();
+    if (!key) return;
+    try {
+        localStorage.setItem(key, String(Math.max(0, Number(ver || 0))));
+    } catch (e) {}
+}
+
 function markNotificationsRead() {
     const msgs = getIncomingMessagesList();
     if (msgs.length) {
         notifReadVersion = Math.max(notifReadVersion, ...msgs.map(m => Number(m.id || 0)));
     }
+    saveNotifReadVersionToStorage(notifReadVersion);
     renderNotifPopover();
 }
 
@@ -1268,6 +1734,42 @@ function handleHeaderNotifButtonClick() {
     if (notifPopoverOpen) {
         renderNotifPopover();
     }
+}
+
+function openNotifOnboardModal() {
+    const modal = document.getElementById('notif-onboard-modal');
+    if (!modal) return;
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    const allowBtn = document.getElementById('btn-onboard-allow-notifs');
+    if (allowBtn) {
+        try { allowBtn.focus(); } catch (e) {}
+    }
+}
+
+function closeNotifOnboardModal(persistDismiss = true) {
+    const modal = document.getElementById('notif-onboard-modal');
+    if (modal) {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }
+    if (persistDismiss) {
+        try { localStorage.setItem('solabort_notif_onboard_dismissed', '1'); } catch (e) {}
+    }
+}
+
+async function allowNotifFromOnboardModal() {
+    closeNotifOnboardModal(true);
+    await requestChromeNotificationPermission();
+}
+
+function maybeOpenNotifOnboardModal() {
+    try {
+        if (typeof window === 'undefined' || !('Notification' in window)) return;
+        if (Notification.permission !== 'default') return;
+        if (localStorage.getItem('solabort_notif_onboard_dismissed')) return;
+        openNotifOnboardModal();
+    } catch (e) {}
 }
 
 function getActivePendingSignatures() {
@@ -1362,12 +1864,17 @@ function processPendingSignatures(pendingList, isInitialSeed = false) {
 
 async function requestChromeNotificationPermission() {
     if (!isChromeNotifSupported()) {
-        showToast('Desktop Notifications are not supported by this browser.', true);
+        showToast('Browser notifications are not supported on this device.', 'info');
+        updateChromeNotifUi();
+        return;
+    }
+    if (typeof window !== 'undefined' && window.isSecureContext === false) {
+        showToast('Push pop-ups activate on HTTPS at solabort.vercel.app.', 'info');
         updateChromeNotifUi();
         return;
     }
     if (Notification.permission === 'denied') {
-        showToast('Notifications are blocked in your browser. Click the lock/tune icon near the address bar and allow Notifications.', true);
+        showToast('Notifications are blocked. Allow them in browser settings.', 'info');
         updateChromeNotifUi();
         return;
     }
@@ -1377,29 +1884,37 @@ async function requestChromeNotificationPermission() {
             const pushOk = await syncChromePushSubscription(true);
             stopDashboardStream();
             startDashboardStream();
-            if (payload.enable_chrome_notifications === false) {
-                unsubscribeChromePush();
-            } else if (isChromeNotifGranted()) {
-                syncChromePushSubscription(false);
-            }
             updateChromeNotifUi();
+            await showSolabortSystemNotification('Solabort Alerts Active', {
+                body: 'WhatsApp messages and approvals will alert you here.',
+                tag: 'solabort-alerts-active',
+                url: '/dashboard/transfers',
+            });
             showToast(
                 pushOk
                     ? 'Background Chrome Push active! Alerts arrive even when tabs close.'
-                    : 'Chrome Pop-Up Alerts enabled! Incoming Option 2 transactions will pop up.'
+                    : 'Chrome Pop-Up Alerts enabled! Incoming alerts will appear here.'
             );
+        } else if (result === 'denied') {
+            updateChromeNotifUi();
+            showToast('Notifications are blocked. Allow them in browser settings.', 'info');
         } else {
             updateChromeNotifUi();
-            showToast('Notification permission was not granted. WhatsApp signing chat stays active.', true);
+            showToast('Notification permission was not granted. WhatsApp chat stays active.', 'info');
         }
     } catch (e) {
-        showToast('Could not request Chrome notification permission.', true);
+        updateChromeNotifUi();
+        showToast('Push pop-ups activate on HTTPS at solabort.vercel.app.', 'info');
     }
 }
 
 async function sendTestChromeNotification() {
     if (!isChromeNotifSupported()) {
-        showToast('Desktop Notifications are not supported in this browser.', true);
+        showToast('Browser notifications are not supported on this device.', 'info');
+        return;
+    }
+    if (typeof window !== 'undefined' && window.isSecureContext === false && Notification.permission !== 'granted') {
+        showToast('Push pop-ups activate on HTTPS at solabort.vercel.app.', 'info');
         return;
     }
     if (Notification.permission !== 'granted') {
@@ -1420,27 +1935,26 @@ async function sendTestChromeNotification() {
         showToast('Background Web Push delivered via Service Worker!');
         return;
     }
-    const sample = {
-        id: 'tx_test_preview',
-        tx_type: 'SEND',
-        amount_sol: 0.05,
-        recipient_handle: '@customer',
-        memo: 'Sample Option 2 signature check',
-        sign_url: '/dashboard/license',
-    };
-    const ok = fireChromeSignNotification(sample);
+    const ok = await showSolabortSystemNotification('Solabort Test Alert', {
+        body: 'Sample Option 2 alert from @customer.',
+        tag: `solabort-test-${Date.now()}`,
+        url: '/dashboard/license',
+    });
     if (ok) {
-        showToast('Test Chrome pop-up sent! Check your desktop notification tray.');
+        showToast('Test Chrome pop-up sent! Check your notification tray.');
     } else {
-        showToast('Could not display system notification in this browser context.', true);
+        showToast('System alerts are unavailable in this browser context.', 'info');
     }
 }
 
 function applyStreamSnapshot(snap, isInitialEvent = false) {
     if (!snap || typeof snap !== 'object' || !currentDash) return;
     if (snap.whatsapp_session) {
-        currentDash.whatsapp_session = snap.whatsapp_session;
-        updateWaUi(snap.whatsapp_session, currentDash.merchant);
+        const waNext = applyWaReverifyHold(snap.whatsapp_session);
+        currentDash.whatsapp_session = waNext;
+        if (hasMerchantAccess(currentDash)) {
+            updateWaUi(waNext, currentDash.merchant);
+        }
     }
     if (snap.settlement_ledger) {
         currentDash.settlement_ledger = snap.settlement_ledger;
@@ -1459,6 +1973,33 @@ function applyStreamSnapshot(snap, isInitialEvent = false) {
             renderTransfersHistory(snap.activity, currentDash.settlement_ledger || {});
         }
     }
+
+    const incomingNow = getIncomingMessagesList();
+    if (!incomingMsgSeeded || isInitialEvent) {
+        incomingNow.forEach(m => { if (m && m.id) seenIncomingMsgIds.add(Number(m.id)); });
+        incomingMsgSeeded = true;
+    } else {
+        const freshMsgs = [];
+        incomingNow.forEach(m => {
+            const mid = m && m.id ? Number(m.id) : 0;
+            if (mid && !seenIncomingMsgIds.has(mid)) {
+                seenIncomingMsgIds.add(mid);
+                freshMsgs.push(m);
+            }
+        });
+        const allowAllChatPopups = Boolean(
+            currentDash && currentDash.settings && currentDash.settings.notify_all_incoming_chats === true
+        );
+        if (freshMsgs.length && allowAllChatPopups && isChromeNotifGranted() && isChromeNotifEnabledInSettings()) {
+            const newest = freshMsgs[0];
+            showSolabortSystemNotification(`WhatsApp: ${newest.sender || 'Customer'}`, {
+                body: String(newest.content || 'New WhatsApp message').slice(0, 160),
+                tag: `solabort-msg-${newest.id || Date.now()}`,
+                url: '/dashboard/transfers',
+            });
+        }
+    }
+
     const pendingList = Array.isArray(snap.pending_signatures)
         ? snap.pending_signatures
         : ((snap.activity && snap.activity.pending_transactions) || []);
@@ -1549,8 +2090,15 @@ window.addEventListener('DOMContentLoaded', async () => {
     applyTheme(document.documentElement.classList.contains('light') ? 'light' : 'dark');
     activePage = resolvePageFromPath();
     setupLiveDirtyListeners();
+    initWhatsAppShowcasePreview();
+    initWaPairingTabAutoDetect();
     await handleGoogleOAuthRedirectOnBoot();
-    await Promise.all([loadRuntimeInfo(), refreshDashboard()]);
+    const authedOnBoot = (await Promise.all([loadRuntimeInfo(), refreshDashboard()]))[1];
+    await handleLicenseRedirectOnBoot();
+    if (authedOnBoot && pendingNotifOnboardPrompt) {
+        pendingNotifOnboardPrompt = false;
+        maybeOpenNotifOnboardModal();
+    }
 });
 
 async function refreshDashboard() {
@@ -1571,7 +2119,19 @@ async function refreshDashboard() {
     }
 }
 
-function showLoggedOut(bannerMsg = '', bannerIsError = false) {
+function showLoggedOut(bannerMsg = '', optsOrIsError = false) {
+    const opts = (typeof optsOrIsError === 'object' && optsOrIsError !== null)
+        ? { ...optsOrIsError }
+        : { isError: Boolean(optsOrIsError) };
+    if (!bannerMsg && pendingBootAuthNotice) {
+        bannerMsg = pendingBootAuthNotice.msg || '';
+        opts.isError = Boolean(pendingBootAuthNotice.isError);
+        opts.openModal = true;
+        opts.tab = pendingBootAuthNotice.tab || 'login';
+        opts.preserveErrors = Boolean(pendingBootAuthNotice.preserveErrors);
+        pendingBootAuthNotice = null;
+    }
+
     document.documentElement.classList.remove('hp-boot-authed');
     stopWhatsAppPolling();
     stopDashboardStream();
@@ -1581,6 +2141,8 @@ function showLoggedOut(bannerMsg = '', bannerIsError = false) {
     seenPendingSignIds.clear();
     dismissedPendingSignIds.clear();
     pendingSignSeeded = false;
+    seenIncomingMsgIds.clear();
+    incomingMsgSeeded = false;
     closeNotifPopover();
     notifReadVersion = 0;
     lastNotifVersion = 0;
@@ -1603,14 +2165,19 @@ function showLoggedOut(bannerMsg = '', bannerIsError = false) {
     const regOtpRow = document.getElementById('reg-otp-row');
     if (regBadge) regBadge.classList.add('hidden');
     if (regOtpRow) regOtpRow.classList.add('hidden');
+
+    const vLanding = document.getElementById('view-landing');
     const vAuth = document.getElementById('view-auth');
     const vDash = document.getElementById('view-dashboard');
-    vAuth.classList.remove('hidden');
-    vDash.classList.add('hidden');
-    vDash.classList.remove('flex');
+    if (vLanding) vLanding.classList.remove('hidden');
+    if (vAuth) vAuth.classList.remove('hidden');
+    if (vDash) {
+        vDash.classList.add('hidden');
+        vDash.classList.remove('flex');
+    }
 
     const brandTitle = document.getElementById('brand-title');
-    if (brandTitle) brandTitle.innerText = 'HivePay';
+    if (brandTitle) brandTitle.innerText = 'Solabort';
 
     const guestBadge = document.getElementById('nav-guest-badge');
     const userBadge = document.getElementById('nav-user-badge');
@@ -1631,7 +2198,22 @@ function showLoggedOut(bannerMsg = '', bannerIsError = false) {
             ? 'Sandbox · Ready'
             : 'Live · Ready';
     }
-    setAuthStatusBanner(bannerMsg, bannerIsError);
+
+    const shouldOpenAuth = Boolean(
+        opts.openModal
+        || bannerMsg
+        || isProtectedAppPath()
+        || new URLSearchParams(window.location.search || '').has('google_auth_error')
+        || (window.location.hash || '').includes('access_token=')
+    );
+    if (shouldOpenAuth) {
+        openAuthModal(opts.tab || (bannerMsg ? 'login' : 'reg'), {
+            preserveErrors: Boolean(opts.preserveErrors),
+        });
+    } else {
+        closeAuthModal(false);
+    }
+    setAuthStatusBanner(bannerMsg, Boolean(opts.isError));
 }
 
 /* ==========================================================================
@@ -1639,6 +2221,7 @@ function showLoggedOut(bannerMsg = '', bannerIsError = false) {
    ========================================================================== */
 
 async function loadPaystackBanks() {
+    if (!hasMerchantAccess(currentDash)) return;
     const sel = document.getElementById('opt-payout-bank');
     if (!sel || paystackBanksLoaded) return;
     try {
@@ -1700,16 +2283,49 @@ function getSelectedBankCode() {
     return (opt && opt.getAttribute('data-code')) || '';
 }
 
+function normalizeNubanDigits(raw) {
+    let digits = String(raw || '').replace(/\D/g, '');
+    if (digits.length === 11 && digits.startsWith('0')) {
+        digits = digits.slice(1);
+    }
+    return digits;
+}
+
 function onPayoutBankOrAcctInput(immediate = false) {
     if (nubanResolveTimer) clearTimeout(nubanResolveTimer);
     const acctEl = document.getElementById('opt-payout-acct-num');
-    const digits = (acctEl ? acctEl.value : '').replace(/\D/g, '');
+    const bankEl = document.getElementById('opt-payout-bank');
+    const st = document.getElementById('nuban-resolve-status');
+    const rawDigits = (acctEl ? acctEl.value : '').replace(/\D/g, '');
+    const digits = normalizeNubanDigits(rawDigits);
+    if (acctEl && rawDigits.length === 11 && rawDigits.startsWith('0') && digits.length === 10) {
+        acctEl.value = digits;
+    }
     if (digits.length !== 10) {
-        const st = document.getElementById('nuban-resolve-status');
-        if (st && digits.length === 0) st.classList.add('hidden');
+        lastNubanResolvedKey = '';
+        if (st) {
+            if (digits.length === 0) {
+                st.innerText = '';
+                st.classList.add('hidden');
+            } else {
+                st.innerText = 'Enter 10 digits to auto-verify account name.';
+                st.className = 'text-[11px] hp-text-muted';
+                st.classList.remove('hidden');
+            }
+        }
         return;
     }
-    nubanResolveTimer = setTimeout(() => resolvePayoutBankAccount(false), immediate ? 50 : 280);
+    const bankName = bankEl ? bankEl.value.trim() : '';
+    const bankCode = getSelectedBankCode();
+    if (!bankName && !bankCode) {
+        if (st) {
+            st.innerText = 'Select your bank above to verify account name.';
+            st.className = 'text-[11px] hp-info-text';
+            st.classList.remove('hidden');
+        }
+        return;
+    }
+    nubanResolveTimer = setTimeout(() => resolvePayoutBankAccount(false), immediate ? 40 : 250);
 }
 
 async function resolvePayoutBankAccount(manual = false) {
@@ -1722,14 +2338,27 @@ async function resolvePayoutBankAccount(manual = false) {
 
     const bankName = bankEl.value.trim();
     const bankCode = getSelectedBankCode();
-    const acctNum = acctEl.value.replace(/\D/g, '');
+    const acctNum = normalizeNubanDigits(acctEl.value);
+    if (acctEl.value !== acctNum && acctNum.length === 10) {
+        acctEl.value = acctNum;
+    }
 
     if (acctNum.length !== 10) {
+        if (statusEl) {
+            statusEl.innerText = 'Enter a valid 10-digit NUBAN account number.';
+            statusEl.className = 'text-[11px] hp-warn-text';
+            statusEl.classList.remove('hidden');
+        }
         if (manual) showToast('Enter a 10-digit NUBAN account number first.', true);
         return;
     }
     if (!bankName && !bankCode) {
-        if (manual) showToast('Select a bank or fintech (e.g. OPay) first.', true);
+        if (statusEl) {
+            statusEl.innerText = 'Select your bank above to verify account name.';
+            statusEl.className = 'text-[11px] hp-info-text';
+            statusEl.classList.remove('hidden');
+        }
+        if (manual) showToast('Select a bank or fintech first.', true);
         return;
     }
 
@@ -1737,6 +2366,11 @@ async function resolvePayoutBankAccount(manual = false) {
     if (!manual && reqKey === lastNubanResolvedKey) return;
 
     const run = async () => {
+        if (statusEl) {
+            statusEl.innerText = 'Verifying account...';
+            statusEl.className = 'text-[11px] hp-text-muted';
+            statusEl.classList.remove('hidden');
+        }
         try {
             let res = await apiFetch('/api/paystack/resolve-account', {
                 method: 'POST',
@@ -1773,12 +2407,17 @@ async function resolvePayoutBankAccount(manual = false) {
                 statusEl.classList.remove('hidden');
             }
         } catch (e) {
+            const rawErr = String((e && e.message) || 'Could not resolve account name.');
+            const hasManualHint = /enter account name manually/i.test(rawErr);
+            const friendlyErr = (/limit|test\s*mode/i.test(rawErr) && !hasManualHint)
+                ? `${rawErr} Enter account name manually.`
+                : rawErr;
             if (statusEl) {
-                statusEl.innerText = e.message;
+                statusEl.innerText = friendlyErr;
                 statusEl.className = 'text-[11px] hp-warn-text';
                 statusEl.classList.remove('hidden');
             }
-            if (manual) showToast(e.message, true);
+            if (manual) showToast(friendlyErr, true);
         }
     };
 
@@ -1793,10 +2432,10 @@ function updateRoutingPreviewPill() {
         pill.innerText = 'OWN PAYSTACK KEY';
         pill.className = 'mono hp-badge hp-badge-accent';
     } else if (selectedPaymentMode === 'platform_paystack_t1') {
-        pill.innerText = 'HIVEPAY PAYSTACK (T+1)';
+        pill.innerText = 'SOLABORT PAYSTACK (T+1)';
         pill.className = 'mono hp-badge hp-badge-info';
     } else {
-        pill.innerText = 'OPAY MANUAL LOCK (DM)';
+        pill.innerText = 'MANUAL BANK LOCK (DM)';
         pill.className = 'mono hp-badge hp-badge-warn';
     }
 }
@@ -1817,7 +2456,7 @@ function selectNoPaystackCategory(category, userAction = false) {
             btnT1.className = 'btn-snap hp-option-card-info p-4 text-left';
             subOwn.classList.add('hidden');
             subT1.classList.remove('hidden');
-            loadPaystackBanks();
+            if (hasMerchantAccess(currentDash)) loadPaystackBanks();
         } else {
             btnOwn.className = 'btn-snap hp-option-card-active p-4 text-left';
             btnT1.className = 'btn-snap hp-option-card p-4 text-left';
@@ -2235,30 +2874,41 @@ function renderGamification(prog) {
 
 function renderDashboard(data) {
     document.documentElement.classList.remove('hp-boot-authed');
+    pendingBootAuthNotice = null;
     const m = data.merchant;
     const sub = data.subscription;
     const cfg = data.settings || {};
     const wa = data.whatsapp_session || {};
     const isAdmin = !!data.is_admin;
+    notifReadVersion = Math.max(notifReadVersion, loadNotifReadVersionFromStorage());
 
     if (data.solana_cluster || typeof data.is_devnet === 'boolean') {
+        const waDigits = String(
+            data.whatsapp_number || runtimeInfo.whatsapp_number || '2349134105732'
+        ).replace(/\D/g, '') || '2349134105732';
         runtimeInfo = {
+            ...runtimeInfo,
             solana_cluster: (data.solana_cluster || runtimeInfo.solana_cluster || 'devnet').toLowerCase(),
             is_devnet: typeof data.is_devnet === 'boolean' ? data.is_devnet : runtimeInfo.is_devnet,
             usdc_mint: data.usdc_mint || runtimeInfo.usdc_mint || '',
+            whatsapp_number: waDigits,
+            bot_phone: data.bot_phone || runtimeInfo.bot_phone || `+${waDigits}`,
         };
         updateEnvironmentBanner(runtimeInfo.solana_cluster, runtimeInfo.is_devnet);
     }
 
     setAuthStatusBanner('');
+    closeAuthModal(false);
     const notifWrap = document.getElementById('notif-bell-wrap');
     if (notifWrap) {
         notifWrap.classList.remove('hidden');
         notifWrap.style.display = '';
     }
+    const vLanding = document.getElementById('view-landing');
     const vAuth = document.getElementById('view-auth');
     const vDash = document.getElementById('view-dashboard');
-    vAuth.classList.add('hidden');
+    if (vLanding) vLanding.classList.add('hidden');
+    if (vAuth) vAuth.classList.add('hidden');
     vDash.classList.remove('hidden');
     vDash.classList.add('flex');
 
@@ -2280,7 +2930,7 @@ function renderDashboard(data) {
     if (adminNavSec) adminNavSec.classList.toggle('hidden', !isAdmin);
     if (adminBanner) adminBanner.classList.toggle('hidden', !isAdmin);
 
-    document.getElementById('brand-title').innerText = cfg.bot_display_name || 'HivePay';
+    document.getElementById('brand-title').innerText = normalizeBrandDisplayName(cfg.bot_display_name);
     document.getElementById('nav-user-name').innerText = m.name;
     document.getElementById('nav-user-phone').innerText = m.phone;
     document.getElementById('kpi-name').innerText = m.name;
@@ -2316,13 +2966,13 @@ function renderDashboard(data) {
         rSub.innerText = 'Direct Paystack payout';
         if (telText) telText.innerText = `${modePrefix} · Instant Paystack`;
     } else if (routingMode === 'platform_paystack_t1') {
-        rBadge.innerHTML = '<span class="hp-dot hp-dot-info"></span><span>HivePay T+1 Hold</span>';
-        rSub.innerText = '1-day hold -> your OPay';
+        rBadge.innerHTML = '<span class="hp-dot hp-dot-info"></span><span>Solabort T+1 Hold</span>';
+        rSub.innerText = '1-day hold -> your bank';
         if (telText) telText.innerText = `${modePrefix} · 1-Day Payout`;
     } else {
-        rBadge.innerHTML = '<span class="hp-dot hp-dot-warn"></span><span>OPay Manual Lock</span>';
-        rSub.innerText = 'Manual !confirm lock';
-        if (telText) telText.innerText = `${modePrefix} · Manual OPay`;
+        rBadge.innerHTML = '<span class="hp-dot hp-dot-warn"></span><span>Manual Bank Lock</span>';
+        rSub.innerText = 'Manual transfer confirmation';
+        if (telText) telText.innerText = `${modePrefix} · Manual Bank`;
     }
 
     updateWaUi(wa, m);
@@ -2340,11 +2990,7 @@ function renderDashboard(data) {
         termsPill.className = 'mono hp-badge hp-badge-warn text-[10px]';
     }
 
-    if (sub && sub.is_valid) {
-        document.getElementById('kpi-license').innerText = `${sub.plan_days}D (${sub.days_left}d)`;
-    } else {
-        document.getElementById('kpi-license').innerText = 'Free';
-    }
+    applyTierUi(data);
     document.getElementById('kpi-toggles-summary').innerText =
         `Voice: ${cfg.enable_voice_receipts ? 'On' : 'Off'} • AI: ${cfg.enable_ai_natural_language ? 'On' : 'Off'} • OCR: ${cfg.enable_receipt_ocr ? 'On' : 'Off'}`;
 
@@ -2377,10 +3023,18 @@ function renderDashboard(data) {
     document.getElementById('opt-drip').checked = cfg.enable_welcome_drip !== false;
     const chromeNotifEl = document.getElementById('opt-chrome-notifs');
     if (chromeNotifEl) chromeNotifEl.checked = cfg.enable_chrome_notifications !== false;
+    const allChatPopupsEl = document.getElementById('opt-all-chat-popups');
+    if (allChatPopupsEl) allChatPopupsEl.checked = cfg.notify_all_incoming_chats === true;
     const preferChromeSignEl = document.getElementById('opt-prefer-chrome-sign');
     if (preferChromeSignEl) preferChromeSignEl.checked = cfg.prefer_chrome_over_whatsapp_sign !== false;
-    document.getElementById('opt-display-name').value = cfg.bot_display_name || 'HivePay';
+    document.getElementById('opt-display-name').value = normalizeBrandDisplayName(cfg.bot_display_name);
     document.getElementById('opt-rate').value = cfg.sol_naira_rate || 93500;
+    const baseUsdEl = document.getElementById('opt-base-usd-ngn');
+    if (baseUsdEl) baseUsdEl.value = cfg.base_usd_ngn_rate ?? 1600;
+    const profitEl = document.getElementById('opt-profit-margin');
+    if (profitEl) profitEl.value = cfg.merchant_profit_margin_naira ?? 50;
+    const minEl = document.getElementById('opt-min-margin');
+    if (minEl) minEl.value = cfg.min_negotiation_margin_naira ?? 20;
     document.getElementById('opt-wallet-modes').value = cfg.allowed_wallet_modes || 'both';
     const gModeEl = document.getElementById('opt-greeting-mode');
     if (gModeEl) gModeEl.value = cfg.greeting_mode || 'smart_welcome';
@@ -2400,14 +3054,16 @@ function renderDashboard(data) {
     markOptionsDirty(false);
     markPaystackDirty(false);
     updateLiveWhatsAppPreview();
-    loadPaystackBanks();
+    if (hasMerchantAccess(data)) {
+        loadPaystackBanks();
+    }
 
     populateAccountProfileForm(m);
     renderSettlementLedger(data);
     renderActivity(data.activity || {}, data.settlement_ledger || {});
     processPendingSignatures((data.activity && data.activity.pending_transactions) || [], !pendingSignSeeded);
     updateChromeNotifUi();
-    registerHivePayServiceWorker();
+    registerSolabortServiceWorker();
     if (isChromeNotifGranted() && isChromeNotifEnabledInSettings()) {
         syncChromePushSubscription(false);
     }
@@ -2421,9 +3077,17 @@ function renderDashboard(data) {
         }).catch(() => {});
     }
 
+    const curPath = (window.location.pathname || '/').replace(/\/+$/, '').toLowerCase() || '/';
+    if (curPath === '/' || curPath === '/portal') {
+        const targetEntry = PAGE_MAP[activePage] || PAGE_MAP.overview;
+        try {
+            history.replaceState({ page: activePage || 'overview' }, '', targetEntry.path);
+        } catch (e) {}
+    }
     navigatePage(activePage || 'overview', false);
     if (isAdmin) {
         loadAdminOverview(false);
+        loadAdminTrialKeys();
     }
 }
 
@@ -2441,7 +3105,7 @@ function applyEngineCardsUi(_engine) {
     }
     if (bB) bB.classList.remove('hidden');
     if (hint) {
-        hint.innerText = 'Baileys Protocol Socket · Preserves phone unread notifications (Selenium disabled)';
+        hint.innerText = 'Solabort Cloud Bridge · Preserves unread phone notifications';
     }
 }
 
@@ -2451,17 +3115,96 @@ function selectRegEngine(_engine) {
     if (btnB) btnB.classList.add('hp-engine-card-active');
 }
 
+function detectMobileWaTabDefault() {
+    const narrow = typeof window !== 'undefined' && window.innerWidth < 768;
+    const mobileUa = typeof navigator !== 'undefined' && /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent || '');
+    return (narrow || mobileUa) ? 'mobile' : 'desktop';
+}
+
+function switchWaPairingTab(tab, userTriggered = true) {
+    const clean = tab === 'mobile' ? 'mobile' : 'desktop';
+    if (userTriggered) waTabUserPinned = true;
+    activeWaPairingTab = clean;
+
+    const btnMob = document.getElementById('btn-wa-tab-mobile');
+    const btnDesk = document.getElementById('btn-wa-tab-desktop');
+    const pMob = document.getElementById('wa-panel-mobile');
+    const pDesk = document.getElementById('wa-panel-desktop');
+
+    if (btnMob) {
+        btnMob.classList.toggle('hp-wa-tab-active', clean === 'mobile');
+        btnMob.setAttribute('aria-selected', clean === 'mobile' ? 'true' : 'false');
+    }
+    if (btnDesk) {
+        btnDesk.classList.toggle('hp-wa-tab-active', clean === 'desktop');
+        btnDesk.setAttribute('aria-selected', clean === 'desktop' ? 'true' : 'false');
+    }
+    if (pMob) pMob.classList.toggle('hidden', clean !== 'mobile');
+    if (pDesk) pDesk.classList.toggle('hidden', clean !== 'desktop');
+}
+
+function initWaPairingTabAutoDetect() {
+    switchWaPairingTab(detectMobileWaTabDefault(), false);
+    if (typeof window !== 'undefined' && !window.__solabortWaResizeBound) {
+        window.__solabortWaResizeBound = true;
+        window.addEventListener('resize', () => {
+            if (!waTabUserPinned) {
+                switchWaPairingTab(detectMobileWaTabDefault(), false);
+            }
+        });
+    }
+}
+
+async function copyWaPairingCode() {
+    const valEl = document.getElementById('wa-pairing-code-val');
+    const code = valEl ? valEl.innerText.trim() : '';
+    if (!code || code === '----') {
+        showToast('Generate a pairing code first.', true);
+        return;
+    }
+    try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(code);
+        }
+        showToast(`Copied pairing code: ${code}`);
+    } catch (e) {
+        showToast(`Pairing code: ${code}`, 'info');
+    }
+}
+
 function updateWaUi(wa, merchant) {
-    const st = wa.status || 'STOPPED';
+    const st = String(wa.status || 'STOPPED').toUpperCase();
     const badge = document.getElementById('kpi-wa-badge');
     const dot = document.getElementById('menu-wa-dot');
     const activeEng = 'baileys';
     applyEngineCardsUi(activeEng);
 
-    if (wa.connected) {
-        badge.innerHTML = `<span class="hp-dot hp-dot-accent"></span><span>${escapeHtml(st)}</span>`;
+    if (currentDash && !hasMerchantAccess(currentDash)) {
+        if (badge) badge.innerHTML = '<span class="hp-dot hp-dot-muted"></span><span>Merchant only</span>';
+        if (dot) dot.className = 'hp-dot hp-dot-muted';
+        const msgEl = document.getElementById('kpi-wa-msg');
+        if (msgEl) msgEl.innerText = 'Requires a merchant license';
+        return;
+    }
+
+    const isLive = Boolean(wa.connected) && (st === 'ONLINE' || st === 'CONNECTED');
+    const isReconnecting = !isLive && st === 'RECONNECTING';
+
+    const wasPending = ['STARTING', 'NEEDS_QR', 'RECONNECTING'].includes(prevWaPairingStatus) && !prevWaConnected;
+    const connBanner = document.getElementById('wa-connected-banner');
+    if (wasPending && isLive) {
+        if (connBanner) connBanner.classList.remove('hidden');
+        showToast('WhatsApp connected!');
+    } else if (!isLive && connBanner) {
+        connBanner.classList.add('hidden');
+    }
+    prevWaPairingStatus = st;
+    prevWaConnected = isLive;
+
+    if (isLive) {
+        badge.innerHTML = `<span class="hp-dot hp-dot-accent"></span><span>CONNECTED</span>`;
         if (dot) dot.className = 'hp-dot hp-dot-accent';
-    } else if (st === 'NEEDS_QR' || st === 'STARTING') {
+    } else if (isReconnecting || st === 'NEEDS_QR' || st === 'STARTING') {
         badge.innerHTML = `<span class="hp-dot hp-dot-warn"></span><span>${escapeHtml(st)}</span>`;
         if (dot) dot.className = 'hp-dot hp-dot-warn';
     } else {
@@ -2469,20 +3212,42 @@ function updateWaUi(wa, merchant) {
         if (dot) dot.className = 'hp-dot hp-dot-muted';
     }
 
-    if (wa.connected) {
-        document.getElementById('kpi-wa-msg').innerText = 'WhatsApp connected (Baileys)';
+    if (isLive) {
+        document.getElementById('kpi-wa-msg').innerText = wa.verified_live
+            ? 'CONNECTED - Verified live'
+            : 'Online - WhatsApp Live';
+    } else if (isReconnecting) {
+        document.getElementById('kpi-wa-msg').innerText = 'Reconnecting WhatsApp socket...';
     } else if (st === 'NEEDS_QR') {
         document.getElementById('kpi-wa-msg').innerText = 'QR ready to scan';
     } else if (st === 'STARTING') {
         document.getElementById('kpi-wa-msg').innerText = 'Starting worker...';
+    } else if (st === 'DISCONNECTED') {
+        document.getElementById('kpi-wa-msg').innerText = 'Disconnected';
     } else {
         document.getElementById('kpi-wa-msg').innerText = 'Worker stopped';
     }
-    const engLabel = 'Baileys';
+    const engLabel = 'WhatsApp Live';
     document.getElementById('wa-session-key').innerText = `session: ${wa.session_key || 'merchant_' + merchant.id} · ${engLabel}`;
     document.getElementById('wa-bound-name').innerText = merchant.name || '---';
     document.getElementById('wa-bound-email').innerText = merchant.email || '---';
-    document.getElementById('wa-bound-phone').innerText = merchant.phone || '---';
+    const rawAcctPhone = String(merchant.phone || '');
+    const acctPhoneLabel = (rawAcctPhone.startsWith('google:') || rawAcctPhone.startsWith('wallet:'))
+        ? 'Not bound yet'
+        : (rawAcctPhone || '---');
+    document.getElementById('wa-bound-phone').innerText = acctPhoneLabel;
+
+    const connPhoneEl = document.getElementById('wa-connected-phone');
+    const liveBotPhone = String(wa.connected_phone || wa.bot_phone || '').trim();
+    if (connPhoneEl) {
+        connPhoneEl.innerText = liveBotPhone || 'Not scanned yet';
+    }
+
+    const pairInput = document.getElementById('wa-pair-phone');
+    if (pairInput && !pairInput.value.trim() && rawAcctPhone && !rawAcctPhone.startsWith('google:') && !rawAcctPhone.startsWith('wallet:')) {
+        pairInput.value = rawAcctPhone.replace(/\D/g, '') || rawAcctPhone;
+    }
+
     const waWalletEl = document.getElementById('wa-bound-wallet');
     if (waWalletEl) {
         waWalletEl.innerText = merchant.wallet
@@ -2490,12 +3255,14 @@ function updateWaUi(wa, merchant) {
             : 'Bind a wallet in Wallet & Custody first';
         waWalletEl.title = merchant.wallet || '';
     }
-    document.getElementById('wa-live-status-text').innerText = `Status: ${st} · ${wa.message || 'Ready'}`;
+    const statusLabel = wa.connection_label || (isLive ? 'CONNECTED' : st);
+    const safeWaMsg = String(wa.message || 'Ready').replace(/\b(baileys|selenium)\b/gi, 'WhatsApp bridge');
+    document.getElementById('wa-live-status-text').innerText = `Status: ${statusLabel} · ${safeWaMsg}`;
 
     const pairBox = document.getElementById('wa-pairing-code-box');
     const pairVal = document.getElementById('wa-pairing-code-val');
     if (pairBox && pairVal) {
-        if (wa.pairing_code && !wa.connected) {
+        if (wa.pairing_code && !isLive) {
             pairVal.innerText = wa.pairing_code;
             pairBox.classList.remove('hidden');
         } else {
@@ -2504,8 +3271,7 @@ function updateWaUi(wa, merchant) {
         }
     }
 
-    const isLive = !!wa.connected || st === 'ONLINE';
-    const isRunning = !!wa.running || st === 'STARTING' || st === 'NEEDS_QR' || isLive;
+    const isRunning = !!wa.running || st === 'STARTING' || st === 'NEEDS_QR' || isReconnecting || isLive;
     const isPaired = isLive || !!wa.connected_at;
 
     const btnStart = document.getElementById('btn-wa-start');
@@ -2519,7 +3285,7 @@ function updateWaUi(wa, merchant) {
         btnStart.classList.toggle('hidden', isRunning);
         btnStart.innerText = isPaired ? 'Resume Session' : 'Launch & Generate QR';
     }
-    if (btnPair) btnPair.classList.toggle('hidden', activeEng !== 'baileys' || isLive || (isRunning && !!wa.pairing_code));
+    if (btnPair) btnPair.disabled = isLive;
     if (btnStop) btnStop.classList.toggle('hidden', !isRunning);
     if (btnUnlink) btnUnlink.classList.toggle('hidden', st === 'DISCONNECTED' && !isPaired);
     if (setupSteps) setupSteps.classList.toggle('hidden', isLive);
@@ -2532,11 +3298,13 @@ async function renderQrBox(wa) {
     const qrBox = document.getElementById('qr-box');
     const qrFrame = document.getElementById('wa-qr-frame');
     if (!qrBox) return;
-    if (wa.connected) {
+    const st = String(wa.status || '').toUpperCase();
+    if (wa.connected && (st === 'ONLINE' || st === 'CONNECTED')) {
         qrBox.dataset.qrKey = '';
         qrBox.classList.remove('hp-qr-live');
         if (qrFrame) qrFrame.classList.remove('hp-qr-frame-live');
-        qrBox.innerHTML = `<span class="mono text-xs font-bold hp-accent-text">ONLINE</span><span class="mt-1 text-xs font-semibold hp-text">WhatsApp Connected</span>`;
+        const subText = wa.verified_live ? 'CONNECTED - Verified live' : 'WhatsApp Connected';
+        qrBox.innerHTML = `<span class="mono text-xs font-bold hp-accent-text">CONNECTED</span><span class="mt-1 text-xs font-semibold hp-text text-center px-2">${escapeHtml(subText)}</span>`;
         return;
     }
     const qrPayload = wa.qr_data || wa.qr_text || '';
@@ -2546,7 +3314,7 @@ async function renderQrBox(wa) {
         if (qrBox.dataset.qrKey === key && qrBox.querySelector('img')) return;
         qrBox.dataset.qrKey = key;
         qrBox.classList.add('hp-qr-live');
-        qrBox.innerHTML = `<img src="/api/qr-svg?data=${encodeURIComponent(qrPayload)}&ec_level=L&size=320" alt="WhatsApp QR Code" class="h-full w-full rounded object-contain" />`;
+        qrBox.innerHTML = `<img id="wa-qr-img" src="/api/qr-svg?data=${encodeURIComponent(qrPayload)}&ec_level=L&size=320" alt="WhatsApp QR Code" class="h-full w-full rounded object-contain" />`;
         return;
     }
     if (wa.qr_available) {
@@ -2562,7 +3330,7 @@ async function renderQrBox(wa) {
                 lastQrUrl = URL.createObjectURL(blob);
                 qrBox.dataset.qrKey = key;
                 qrBox.classList.add('hp-qr-live');
-                qrBox.innerHTML = `<img src="${lastQrUrl}" alt="WhatsApp QR Code" class="h-full w-full rounded object-contain" />`;
+                qrBox.innerHTML = `<img id="wa-qr-img" src="${lastQrUrl}" alt="WhatsApp QR Code" class="h-full w-full rounded object-contain" />`;
                 return;
             }
         } catch (e) {}
@@ -2573,14 +3341,18 @@ async function renderQrBox(wa) {
         if (qrBox.dataset.qrKey === key && qrBox.querySelector('img')) return;
         qrBox.dataset.qrKey = key;
         qrBox.classList.add('hp-qr-live');
-        qrBox.innerHTML = `<img src="/api/qr-svg?data=${encodeURIComponent(qrPayload)}&ec_level=L&size=320" alt="WhatsApp QR Code" class="h-full w-full rounded object-contain" />`;
+        qrBox.innerHTML = `<img id="wa-qr-img" src="/api/qr-svg?data=${encodeURIComponent(qrPayload)}&ec_level=L&size=320" alt="WhatsApp QR Code" class="h-full w-full rounded object-contain" />`;
         return;
     }
     qrBox.dataset.qrKey = '';
     qrBox.classList.remove('hp-qr-live');
     if (qrFrame) qrFrame.classList.remove('hp-qr-frame-live');
-    if (wa.running || wa.status === 'STARTING') {
+    if (st === 'RECONNECTING') {
+        qrBox.innerHTML = `<span class="mono text-xs font-bold hp-warn-text">RECONNECTING</span><span class="mt-1 text-xs hp-text-muted text-center px-2">Restoring socket...</span>`;
+    } else if (wa.running || st === 'STARTING') {
         qrBox.innerHTML = `<span class="mono text-xs font-bold hp-warn-text">STARTING</span><span class="mt-1 text-xs hp-text-muted">Generating QR...</span>`;
+    } else if (st === 'DISCONNECTED') {
+        qrBox.innerHTML = `<span class="mono text-xs font-bold hp-text">DISCONNECTED</span><span class="mt-1 text-xs hp-text-muted">Click Launch to pair</span>`;
     } else {
         qrBox.innerHTML = `<span class="mono text-xs font-bold hp-text">IDLE</span><span class="mt-1 text-xs hp-text-muted">Session Stopped</span>`;
     }
@@ -2619,7 +3391,7 @@ function renderSettlementLedger(data) {
                 <td class="mono">${Number(o.amount_sol || 0).toFixed(4)} SOL<div class="text-[10px] hp-text-muted">&#8358;${Number(o.amount_naira || 0).toLocaleString()}</div></td>
                 <td>${escapeHtml(o.status || 'PENDING')}</td>
                 <td>${formatSettlementStatusBadge(o.settlement_status)}</td>
-                <td class="mono text-[11px] hp-text-muted">${escapeHtml((o.settled_at || o.settlement_due_at || o.created_at || '').slice(0, 16).replace('T', ' ')) || '—'}</td>
+                <td class="mono text-[11px] hp-text-muted">${escapeHtml((o.settled_at || o.settlement_due_at || o.created_at || '').slice(0, 16).replace('T', ' ')) || '-'}</td>
                 <td class="mono text-[11px]">${o.payout_reference ? escapeHtml(o.payout_reference) : '<span class="hp-text-muted">Awaiting payout</span>'}</td>
             </tr>
         `).join('')
@@ -2629,22 +3401,22 @@ function renderSettlementLedger(data) {
         <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
                 <h3 class="text-sm font-semibold hp-text">T+1 Payout Tracker</h3>
-                <p class="text-[11px] hp-text-muted">Tracks Naira held during the 1-day Paystack window and completed payouts to your OPay / bank.</p>
+                <p class="text-[11px] hp-text-muted">Tracks Naira held during the 1-day Paystack window and completed payouts to your bank.</p>
             </div>
         </div>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
             <div class="hp-subcard p-4">
-                <div class="text-[11px] font-semibold uppercase tracking-wider hp-text-muted">Pending T+1 Naira</div>
+                <div class="text-[11px] font-medium hp-text-muted">Pending T+1 Naira</div>
                 <div class="mono mt-1 text-xl font-bold tabular-nums hp-info-text">&#8358;${pendingNaira.toLocaleString()}</div>
                 <div class="mt-0.5 text-[11px] hp-text-muted">${pendingCount} held order(s)</div>
             </div>
             <div class="hp-subcard p-4">
-                <div class="text-[11px] font-semibold uppercase tracking-wider hp-text-muted">Settled T+1 Naira</div>
+                <div class="text-[11px] font-medium hp-text-muted">Settled T+1 Naira</div>
                 <div class="mono mt-1 text-xl font-bold tabular-nums hp-accent-text">&#8358;${settledNaira.toLocaleString()}</div>
                 <div class="mt-0.5 text-[11px] hp-text-muted">${settledCount} settled payout(s)</div>
             </div>
             <div class="hp-subcard p-4">
-                <div class="text-[11px] font-semibold uppercase tracking-wider hp-text-muted">Direct Paystack Volume</div>
+                <div class="text-[11px] font-medium hp-text-muted">Direct Paystack Volume</div>
                 <div class="mono mt-1 text-xl font-bold tabular-nums hp-text">&#8358;${directNaira.toLocaleString()}</div>
                 <div class="mt-0.5 text-[11px] hp-text-muted">Settled straight to your key</div>
             </div>
@@ -2813,7 +3585,7 @@ function exportOrdersCsv() {
     const a = document.createElement('a');
     const dateStamp = new Date().toISOString().slice(0, 10);
     a.href = url;
-    a.download = `hivepay-orders-${dateStamp}.csv`;
+    a.download = `solabort-orders-${dateStamp}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -2881,6 +3653,7 @@ async function handleRegister() {
             await refreshDashboard();
             navigatePage('overview', true);
             showToast('Account created with Option 1 Easy Wallet! Configure Paystack & WhatsApp QR anytime.');
+            maybeOpenNotifOnboardModal();
         } catch (e) {
             err.innerText = e.message;
             err.classList.remove('hidden');
@@ -2896,12 +3669,8 @@ async function handleGoogleOAuthRedirectOnBoot() {
             const msg = gErr === 'not_configured'
                 ? 'Google sign-in is not enabled on this server yet.'
                 : 'Google sign-in did not finish. Try again.';
+            pendingBootAuthNotice = { tab: 'login', msg, isError: true, preserveErrors: false };
             setAuthStatusBanner(msg, true);
-            const errEl = document.getElementById('err-login');
-            if (errEl) {
-                errEl.innerText = msg;
-                errEl.classList.remove('hidden');
-            }
             search.delete('google_auth_error');
             const cleanUrl = window.location.pathname + (search.toString() ? `?${search.toString()}` : '');
             try { history.replaceState({}, '', cleanUrl); } catch (e) {}
@@ -2926,28 +3695,118 @@ async function handleGoogleOAuthRedirectOnBoot() {
             localStorage.setItem('hivepay_session_token', authToken);
         }
         activePage = (data.merchant && data.merchant.needs_phone_binding) ? 'account' : 'overview';
+        pendingNotifOnboardPrompt = Boolean(data.created);
         showToast(data.merchant && data.merchant.needs_phone_binding
             ? 'Signed in with Google! Bind your WhatsApp number below.'
             : 'Signed in with Google!');
     } catch (e) {
-        setAuthStatusBanner(e && e.message ? e.message : 'Google sign-in failed.');
+        const msg = e && e.message ? e.message : 'Google sign-in failed.';
+        pendingBootAuthNotice = { tab: 'login', msg, isError: true, preserveErrors: false };
+        setAuthStatusBanner(msg, true);
     }
 }
 
+function bytesToBase64(bytes) {
+    let bin = '';
+    const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+    for (let i = 0; i < arr.length; i++) {
+        bin += String.fromCharCode(arr[i]);
+    }
+    return btoa(bin);
+}
+
+async function connectWalletAuth(mode = 'login') {
+    const btn = document.getElementById(mode === 'reg' ? 'btn-wallet-register' : 'btn-wallet-login');
+    const errEl = document.getElementById(mode === 'reg' ? 'err-register' : 'err-login');
+    if (errEl) {
+        errEl.classList.add('hidden');
+        errEl.innerText = '';
+    }
+    setAuthStatusBanner('');
+
+    const provider = (typeof window !== 'undefined')
+        ? ((window.phantom && window.phantom.solana) || window.solflare || window.solana || null)
+        : null;
+
+    if (!provider || typeof provider.connect !== 'function' || typeof provider.signMessage !== 'function') {
+        const isMob = typeof navigator !== 'undefined' && /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent || '');
+        setAuthStatusBanner(
+            isMob
+                ? 'No mobile wallet extension found. Opening Solabort Wallet Connect...'
+                : 'No Phantom or Solflare extension found. Opening Wallet Connect...',
+            false
+        );
+        window.location.href = '/connect';
+        return;
+    }
+
+    return withButtonBusy(btn, async () => {
+        try {
+            const resp = await provider.connect();
+            const pkObj = (resp && resp.publicKey) || provider.publicKey;
+            const walletPubkey = pkObj ? pkObj.toString() : '';
+            if (!walletPubkey) throw new Error('Could not read wallet public key.');
+
+            const nRes = await fetch('/api/auth/wallet/nonce', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ wallet_pubkey: walletPubkey }),
+            });
+            const nData = await nRes.json();
+            if (!nRes.ok || !nData.nonce || !nData.message) {
+                throw new Error(nData.detail || 'Could not start wallet sign-in challenge.');
+            }
+
+            const encodedMsg = new TextEncoder().encode(nData.message);
+            const signed = await provider.signMessage(encodedMsg, 'utf8');
+            const rawSig = (signed && signed.signature) ? signed.signature : signed;
+            const sigB64 = bytesToBase64(rawSig);
+
+            const vRes = await fetch('/api/auth/wallet/verify', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    wallet_pubkey: walletPubkey,
+                    nonce: nData.nonce,
+                    signature: sigB64,
+                    terms_accepted: true,
+                }),
+            });
+            const vData = await vRes.json();
+            if (!vRes.ok) throw new Error(vData.detail || 'Wallet signature verification failed.');
+
+            authToken = vData.token || '';
+            if (authToken) localStorage.setItem('hivepay_session_token', authToken);
+            activePage = 'overview';
+            await refreshDashboard();
+            navigatePage('overview', true);
+            showToast(vData.created ? 'Solabort wallet account created!' : 'Signed in with Solana wallet!');
+            if (vData.created) {
+                maybeOpenNotifOnboardModal();
+            }
+        } catch (e) {
+            const msg = (e && e.message) ? e.message : 'Wallet sign-in cancelled.';
+            setAuthStatusBanner(msg, true);
+        }
+    });
+}
+
 async function startGoogleAuth(mode = 'reg') {
-    const errId = mode === 'login' ? 'err-login' : 'err-register';
-    const errEl = document.getElementById(errId);
     const btn = document.getElementById(mode === 'login' ? 'btn-google-login' : 'btn-google-register');
     const notEnabledMsg = 'Google sign-in is not enabled on this server yet.';
 
-    if (errEl) errEl.classList.add('hidden');
-    if (googleAuthConfig && !googleAuthConfig.enabled) {
-        if (errEl) {
-            errEl.innerText = notEnabledMsg;
-            errEl.classList.remove('hidden');
+    ['err-login', 'err-register'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) {
+            el.classList.add('hidden');
+            el.innerText = '';
         }
+    });
+
+    if (googleAuthConfig && !googleAuthConfig.enabled) {
         setAuthStatusBanner(notEnabledMsg, true);
-        showToast(notEnabledMsg, true);
         return;
     }
 
@@ -2960,20 +3819,9 @@ async function startGoogleAuth(mode = 'reg') {
                 window.location.href = '/api/auth/google/start';
                 return;
             }
-            if (errEl) {
-                errEl.innerText = notEnabledMsg;
-                errEl.classList.remove('hidden');
-            }
             setAuthStatusBanner(notEnabledMsg, true);
-            showToast(notEnabledMsg, true);
         } catch (e) {
-            const msg = 'Could not reach Google auth endpoint.';
-            if (errEl) {
-                errEl.innerText = msg;
-                errEl.classList.remove('hidden');
-            }
-            setAuthStatusBanner(msg, true);
-            showToast(msg, true);
+            setAuthStatusBanner('Could not reach Google auth endpoint.', true);
         }
     });
 }
@@ -3018,11 +3866,16 @@ async function logoutMerchant() {
     try { await apiFetch('/api/auth/logout', { method: 'POST' }); } catch (e) {}
     authToken = '';
     currentDash = null;
+    waReverifyHold = null;
     localStorage.removeItem('hivepay_session_token');
     const loginPw = document.getElementById('login-password');
     if (loginPw) loginPw.value = '';
     try { history.replaceState({}, '', '/dashboard'); } catch (e) {}
-    showLoggedOut('Signed out safely. Your session token was revoked. Sign back in anytime.');
+    showLoggedOut('Signed out safely. Your session token was revoked. Sign back in anytime.', {
+        isError: false,
+        openModal: true,
+        tab: 'login',
+    });
     switchAuthTab('login');
 }
 
@@ -3113,6 +3966,12 @@ async function saveDashboardSettings(triggerBtn = null) {
     const btn = triggerBtn
         || document.getElementById(activePage === 'paystack' ? 'btn-save-paystack' : 'btn-save-options')
         || document.getElementById('btn-save-options');
+    const isPaystackPane = (triggerBtn && triggerBtn.id === 'btn-save-paystack')
+        || (triggerBtn && triggerBtn.closest && !!triggerBtn.closest('#dpane-paystack'))
+        || (!triggerBtn && activePage === 'paystack');
+    const isOptionsPane = (triggerBtn && triggerBtn.id === 'btn-save-options')
+        || (triggerBtn && triggerBtn.closest && !!triggerBtn.closest('#dpane-options'))
+        || (!triggerBtn && activePage === 'options');
 
     return withButtonBusy(btn, async () => {
         const psKey = document.getElementById('opt-ps-key').value.trim();
@@ -3121,18 +3980,19 @@ async function saveDashboardSettings(triggerBtn = null) {
         const routingMode = (selectedPaymentMode === 'own_paystack' && !clearPs)
             ? 'own_paystack'
             : (selectedNoSubMode === 'platform_paystack_t1' ? 'platform_paystack_t1' : 'own_opay_manual');
-
-        if (routingMode === 'own_paystack' && !psKey && (!hasExistingPs || clearPs)) {
-            showToast('Enter your Paystack Secret Key (sk_test_... / sk_live_...) or choose one of the OPay options.', true);
-            return;
-        }
-
         const bankName = document.getElementById('opt-payout-bank').value.trim();
         const acctNum = document.getElementById('opt-payout-acct-num').value.trim();
         const acctName = document.getElementById('opt-payout-acct-name').value.trim();
-        if (routingMode === 'platform_paystack_t1' && (acctNum.replace(/\D/g, '').length < 8 || !acctName)) {
-            showToast('Enter your OPay bank account number and account name for T+1 payouts.', true);
-            return;
+
+        if (isPaystackPane || !isOptionsPane) {
+            if (routingMode === 'own_paystack' && !psKey && (!hasExistingPs || clearPs)) {
+                showToast('Enter your Paystack Secret Key (sk_test_... / sk_live_...) or choose a bank option.', true);
+                return;
+            }
+            if (routingMode === 'platform_paystack_t1' && (acctNum.replace(/\D/g, '').length < 8 || !acctName)) {
+                showToast('Enter your bank or fintech account number and account name for T+1 payouts.', true);
+                return;
+            }
         }
 
         const rateNum = parseFloat(document.getElementById('opt-rate').value || '93500');
@@ -3140,14 +4000,24 @@ async function saveDashboardSettings(triggerBtn = null) {
             showToast('SOL / Naira rate must be a finite number between 1 and 10,000,000.', true);
             return;
         }
+        const baseUsdRate = parseFloat((document.getElementById('opt-base-usd-ngn') || {}).value || '1600');
+        const profitMargin = parseFloat((document.getElementById('opt-profit-margin') || {}).value || '50');
+        const minMargin = parseFloat((document.getElementById('opt-min-margin') || {}).value || '20');
+        if (!Number.isFinite(baseUsdRate) || baseUsdRate < 1 || baseUsdRate > 100000) {
+            showToast('Base USD / NGN rate must be between 1 and 100,000.', true);
+            return;
+        }
+        if (!Number.isFinite(profitMargin) || profitMargin < 0 || profitMargin > 100000) {
+            showToast('Profit margin must be between 0 and 100,000.', true);
+            return;
+        }
+        if (!Number.isFinite(minMargin) || minMargin < 0 || minMargin > 100000) {
+            showToast('Minimum floor margin must be between 0 and 100,000.', true);
+            return;
+        }
 
         const payload = {
-            payment_routing_mode: routingMode,
-            has_paystack_account: routingMode === 'own_paystack',
-            payout_bank_name: bankName,
-            payout_account_number: acctNum,
-            payout_account_name: acctName,
-            configured_scope: activePage === 'paystack' ? 'routing' : (activePage === 'options' ? 'options' : 'all'),
+            configured_scope: isPaystackPane ? 'routing' : (isOptionsPane ? 'options' : 'all'),
             enable_voice_receipts: document.getElementById('opt-voice').checked,
             enable_ai_natural_language: document.getElementById('opt-ai').checked,
             enable_receipt_ocr: document.getElementById('opt-ocr').checked,
@@ -3159,21 +4029,34 @@ async function saveDashboardSettings(triggerBtn = null) {
             enable_chrome_notifications: document.getElementById('opt-chrome-notifs')
                 ? document.getElementById('opt-chrome-notifs').checked
                 : true,
+            notify_all_incoming_chats: document.getElementById('opt-all-chat-popups')
+                ? document.getElementById('opt-all-chat-popups').checked
+                : false,
             prefer_chrome_over_whatsapp_sign: document.getElementById('opt-prefer-chrome-sign')
                 ? document.getElementById('opt-prefer-chrome-sign').checked
                 : true,
-            bot_display_name: document.getElementById('opt-display-name').value.trim() || 'HivePay',
+            bot_display_name: normalizeBrandDisplayName(document.getElementById('opt-display-name').value),
             sol_naira_rate: rateNum,
+            base_usd_ngn_rate: baseUsdRate,
+            merchant_profit_margin_naira: profitMargin,
+            min_negotiation_margin_naira: minMargin,
             allowed_wallet_modes: document.getElementById('opt-wallet-modes').value,
             greeting_mode: (document.getElementById('opt-greeting-mode') || {}).value || 'smart_welcome',
             ignored_contacts: ((document.getElementById('opt-ignored-contacts') || {}).value || '').trim(),
             elevenlabs_voice_id: document.getElementById('opt-voice-id').value.trim(),
             clear_elevenlabs_key: document.getElementById('opt-clear-el').checked,
-            clear_paystack_key: clearPs || routingMode !== 'own_paystack',
         };
+        if (isPaystackPane || !isOptionsPane) {
+            payload.payment_routing_mode = routingMode;
+            payload.has_paystack_account = routingMode === 'own_paystack';
+            payload.payout_bank_name = bankName;
+            payload.payout_account_number = acctNum;
+            payload.payout_account_name = acctName;
+            payload.clear_paystack_key = clearPs || routingMode !== 'own_paystack';
+            if (routingMode === 'own_paystack' && psKey) payload.paystack_secret_key = psKey;
+        }
         const elKey = document.getElementById('opt-el-key').value.trim();
         if (elKey) payload.elevenlabs_api_key = elKey;
-        if (routingMode === 'own_paystack' && psKey) payload.paystack_secret_key = psKey;
 
         try {
             const res = await apiFetch('/api/dashboard/settings', {
@@ -3182,6 +4065,13 @@ async function saveDashboardSettings(triggerBtn = null) {
                 body: JSON.stringify(payload),
             });
             const data = await res.json();
+            if (res.status === 403) {
+                markOptionsDirty(false);
+                markPaystackDirty(false);
+                showToast(data.detail || 'Merchant license required.', true);
+                await refreshDashboard();
+                return;
+            }
             if (!res.ok) throw new Error(data.detail || 'Could not save options.');
             markOptionsDirty(false);
             markPaystackDirty(false);
@@ -3201,8 +4091,8 @@ async function saveDashboardSettings(triggerBtn = null) {
                     savedMode === 'own_paystack'
                         ? 'Saved! Direct Paystack API routing enabled on your own key.'
                         : (savedMode === 'platform_paystack_t1'
-                            ? 'Saved! HivePay Paystack (T+1 Payout to your OPay) enabled.'
-                            : 'Saved! Own OPay / DM Manual Lock enabled (zero auto-releases until !confirm).')
+                            ? 'Saved! Solabort Paystack (T+1 payout to your bank) enabled.'
+                            : 'Saved! Own Bank Transfer / DM Manual Lock enabled (zero auto-releases until confirmed).')
                 );
             }
         } catch (e) {
@@ -3237,12 +4127,42 @@ async function selectWhatsAppEngine(_engine) {
             if (currentDash && data.settings) {
                 currentDash.settings = data.settings;
             }
-            showToast('WhatsApp engine set to Baileys (Selenium disabled to preserve unread badges).');
+            showToast('WhatsApp bridge active. Unread phone badges stay intact.');
         }
     } catch (e) {}
 }
 
+function applyWaReverifyHold(wa) {
+    if (!wa || typeof wa !== 'object' || !waReverifyHold) return wa;
+    if (Date.now() > Number(waReverifyHold.until || 0)) {
+        waReverifyHold = null;
+        return wa;
+    }
+    const nextSt = String(wa.status || '').toUpperCase();
+    if (wa.connected || ['ONLINE', 'CONNECTED', 'NEEDS_QR', 'PAIR_CODE'].includes(nextSt)) {
+        waReverifyHold = null;
+        return wa;
+    }
+    const heldSt = String(waReverifyHold.status || '').toUpperCase();
+    const shouldHold = (
+        (heldSt === 'DISCONNECTED' && ['STOPPED', 'OFFLINE', 'DISCONNECTED'].includes(nextSt))
+        || (heldSt === 'RECONNECTING' && ['STOPPED', 'STARTING', 'RECONNECTING'].includes(nextSt))
+    );
+    if (!shouldHold) {
+        return wa;
+    }
+    return {
+        ...wa,
+        status: heldSt,
+        connection_label: waReverifyHold.connection_label || heldSt,
+        message: waReverifyHold.message || wa.message,
+        connected: false,
+        verified_live: false,
+    };
+}
+
 async function startMyWhatsAppSession() {
+    waReverifyHold = null;
     const btn = document.getElementById('btn-wa-start');
     return withButtonBusy(btn, async () => {
         try {
@@ -3252,13 +4172,18 @@ async function startMyWhatsAppSession() {
                 body: JSON.stringify({ engine: 'baileys' }),
             });
             const data = await res.json();
+            if (res.status === 403) {
+                showToast(data.detail || 'Merchant license required.', true);
+                await refreshDashboard();
+                return;
+            }
             if (!res.ok) throw new Error(data.detail || 'Failed to launch WhatsApp session.');
             if (currentDash) {
                 currentDash.whatsapp_session = data.whatsapp_session;
                 updateWaUi(data.whatsapp_session, currentDash.merchant);
             }
             startWhatsAppPolling();
-            showToast('Baileys worker launched! QR code arriving...');
+            showToast('WhatsApp bridge launched! QR code arriving...');
         } catch (e) {
             showToast(e.message, true);
         }
@@ -3266,17 +4191,27 @@ async function startMyWhatsAppSession() {
 }
 
 async function requestWhatsAppPairCode() {
+    waReverifyHold = null;
     const btn = document.getElementById('btn-wa-pair-code');
     return withButtonBusy(btn, async () => {
         try {
             applyEngineCardsUi('baileys');
-            const boundPhone = (currentDash && currentDash.merchant && currentDash.merchant.phone) || '';
+            const pairInput = document.getElementById('wa-pair-phone');
+            const typedPhone = pairInput ? pairInput.value.trim() : '';
+            const rawMerchantPhone = (currentDash && currentDash.merchant && currentDash.merchant.phone) || '';
+            const safeMerchantPhone = (rawMerchantPhone.startsWith('google:') || rawMerchantPhone.startsWith('wallet:')) ? '' : rawMerchantPhone;
+            const targetPhone = typedPhone || safeMerchantPhone;
             const res = await apiFetch('/api/dashboard/whatsapp/pair-code', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ phone: boundPhone }),
+                body: JSON.stringify({ phone: targetPhone }),
             });
             const data = await res.json();
+            if (res.status === 403) {
+                showToast(data.detail || 'Merchant license required.', true);
+                await refreshDashboard();
+                return;
+            }
             if (!res.ok) throw new Error(data.detail || 'Failed to request 8-digit pairing code.');
             if (currentDash) {
                 currentDash.whatsapp_session = data.whatsapp_session;
@@ -3302,6 +4237,7 @@ async function stopMyWhatsAppSession(unlink = false, skipConfirm = false) {
         return;
     }
 
+    waReverifyHold = null;
     const btn = document.getElementById(unlink ? 'btn-wa-unlink' : 'btn-wa-stop');
     return withButtonBusy(btn, async () => {
         const url = unlink ? '/api/dashboard/whatsapp/unlink' : '/api/dashboard/whatsapp/stop';
@@ -3318,12 +4254,15 @@ async function stopMyWhatsAppSession(unlink = false, skipConfirm = false) {
 }
 
 async function pollMyWhatsAppStatus(manual = false) {
-    if (!currentDash || !currentDash.merchant) return;
+    if (!currentDash || !currentDash.merchant || !hasMerchantAccess(currentDash)) return;
+    if (manual) waReverifyHold = null;
     const doPoll = async () => {
         try {
             const res = await apiFetch('/api/dashboard/whatsapp/status');
             if (!res.ok) return;
-            const wa = await res.json();
+            const rawWa = await res.json();
+            const wa = manual ? rawWa : applyWaReverifyHold(rawWa);
+            if (currentDash) currentDash.whatsapp_session = wa;
             updateWaUi(wa, currentDash.merchant);
             if (manual) showToast(`WhatsApp status: ${wa.status} · ${wa.message}`);
         } catch (e) {}
@@ -3334,8 +4273,45 @@ async function pollMyWhatsAppStatus(manual = false) {
     return doPoll();
 }
 
+async function reverifyMyWhatsAppSession() {
+    if (!currentDash || !currentDash.merchant || !hasMerchantAccess(currentDash)) return;
+    const btn = document.getElementById('btn-wa-reverify');
+    return withButtonBusy(btn, async () => {
+        try {
+            const res = await apiFetch('/api/dashboard/whatsapp/reverify', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({}),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Could not re-verify WhatsApp connection.');
+            const wa = data.whatsapp_session || data;
+            const st = String(wa.status || '').toUpperCase();
+            if (!wa.connected && (st === 'DISCONNECTED' || st === 'RECONNECTING')) {
+                waReverifyHold = {
+                    status: st,
+                    connection_label: wa.connection_label || st,
+                    message: wa.message || '',
+                    until: Date.now() + 5000,
+                };
+            } else {
+                waReverifyHold = null;
+            }
+            if (currentDash) currentDash.whatsapp_session = wa;
+            updateWaUi(wa, currentDash.merchant);
+            const okLive = Boolean(wa.verified_live && wa.connected);
+            showToast(
+                wa.message || (okLive ? 'CONNECTED - Verified live.' : `WhatsApp status: ${wa.status}`),
+                okLive ? false : 'info'
+            );
+        } catch (e) {
+            showToast(e.message || 'Could not re-verify WhatsApp connection.', true);
+        }
+    });
+}
+
 function startWhatsAppPolling() {
-    if (waPollTimer) return;
+    if (waPollTimer || !hasMerchantAccess(currentDash)) return;
     waPollTimer = setInterval(() => {
         const waSt = ((currentDash && currentDash.whatsapp_session && currentDash.whatsapp_session.status) || '').toUpperCase();
         const waPending = waSt === 'STARTING' || waSt === 'NEEDS_QR';
@@ -3393,6 +4369,267 @@ async function redeemTokenAction() {
     });
 }
 
+function renderAdminTrialKeys(data) {
+    const quotaEl = document.getElementById('admin-trial-quota-badge');
+    const listEl = document.getElementById('admin-trial-keys-list');
+    const genBtn = document.getElementById('btn-admin-gen-trial');
+    const keys = Array.isArray(data && data.keys) ? data.keys : [];
+    const total = Number((data && data.total_issued) ?? keys.length);
+    const maxKeys = Number((data && data.max_keys) ?? 3);
+
+    if (quotaEl) {
+        quotaEl.innerText = `${total} / ${maxKeys} Issued`;
+    }
+    if (genBtn) {
+        const reachedCap = total >= maxKeys;
+        genBtn.disabled = reachedCap;
+        genBtn.dataset.hpLockDisabled = reachedCap ? 'true' : 'false';
+    }
+    if (!listEl) return;
+    if (!keys.length) {
+        listEl.innerHTML = '<div class="hp-text-muted text-[11px]">No tester trial keys generated yet.</div>';
+        return;
+    }
+    listEl.innerHTML = keys.map(k => {
+        const code = String(k.token_code || '');
+        const st = String(k.status || 'UNUSED').toUpperCase();
+        const isUnused = st === 'UNUSED';
+        const badgeCls = isUnused ? 'hp-badge-accent' : 'hp-badge';
+        const who = k.redeemed_by_phone ? ` (${escapeHtml(k.redeemed_by_phone)})` : '';
+        return `
+            <div class="hp-card flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                <div class="flex items-center gap-2 min-w-0">
+                    <span class="mono font-semibold hp-text">${escapeHtml(code)}</span>
+                    <span class="mono hp-badge ${badgeCls} text-[10px]">${escapeHtml(st)}${who}</span>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" onclick="copyTrialKey('${escapeHtml(code)}')" class="btn-snap hp-btn-secondary h-7 px-2.5 text-[11px]">Copy</button>
+                    ${isUnused ? `<button type="button" onclick="revokeAdminTrialKey('${escapeHtml(code)}', this)" class="btn-snap hp-btn-danger h-7 px-2.5 text-[11px]">Revoke</button>` : ''}
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+async function loadAdminTrialKeys() {
+    if (!currentDash || !currentDash.is_admin) return;
+    try {
+        const res = await apiFetch('/api/dashboard/admin/trial-keys');
+        if (!res.ok) return;
+        const data = await res.json();
+        renderAdminTrialKeys(data);
+    } catch (e) {}
+}
+
+async function generateAdminTrialKeys() {
+    if (!currentDash || !currentDash.is_admin) return;
+    const btn = document.getElementById('btn-admin-gen-trial');
+    let latestData = null;
+    await withButtonBusy(btn, async () => {
+        try {
+            const res = await apiFetch('/api/dashboard/admin/trial-keys', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ count: 1 }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Could not generate trial key.');
+            latestData = data;
+            renderAdminTrialKeys(data);
+            showToast(`Generated 1-Day Trial Key: ${data.token_code || ''}`);
+        } catch (e) {
+            showToast(e.message || 'Could not generate trial key.', 'info');
+        }
+    });
+    if (latestData) {
+        renderAdminTrialKeys(latestData);
+    }
+}
+
+async function copyTrialKey(code) {
+    try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(code);
+        }
+        showToast(`Copied ${code}`);
+    } catch (e) {
+        showToast(`Key: ${code}`, 'info');
+    }
+}
+
+async function revokeAdminTrialKey(code, btnEl) {
+    return withButtonBusy(btnEl, async () => {
+        try {
+            const res = await apiFetch(`/api/dashboard/admin/trial-keys/${encodeURIComponent(code)}`, {
+                method: 'DELETE',
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Could not revoke trial key.');
+            renderAdminTrialKeys(data);
+            showToast(`Revoked unused key ${code}.`);
+        } catch (e) {
+            showToast(e.message || 'Could not revoke trial key.', true);
+        }
+    });
+}
+
+function renderActiveLicenseCard(data) {
+    const card = document.getElementById('active-license-card');
+    if (!card) return;
+    const sub = data && data.subscription;
+    const isAdmin = Boolean(data && data.is_admin);
+    const subValid = Boolean(sub && sub.is_valid);
+    if (!isAdmin && !subValid) {
+        card.classList.add('hidden');
+        return;
+    }
+    card.classList.remove('hidden');
+    const planEl = document.getElementById('active-license-plan');
+    const expEl = document.getElementById('active-license-expiry');
+    const keyEl = document.getElementById('active-license-key');
+
+    let planTitle = 'Active License';
+    let expiryText = 'Active';
+    if (subValid) {
+        const pd = Number(sub.plan_days || 0);
+        planTitle = pd === 1 ? 'Active: 1-Day Trial' : (pd >= 30 ? 'Active: 30-Day Pro' : `Active: ${pd}-Day Starter`);
+        const endDate = String(sub.subscription_end || '').slice(0, 10);
+        const remText = pd === 1 ? `${sub.hours_left || 24}h left` : `${sub.days_left || pd}d left`;
+        expiryText = endDate ? `Valid until ${endDate} (${remText})` : remText;
+    } else if (isAdmin) {
+        planTitle = 'Permanent Founder Access';
+        expiryText = 'Never expires';
+    }
+    const keyVal = (sub && sub.token_code) ? sub.token_code : (isAdmin ? 'FOUNDER-LIFETIME' : 'ACTIVE-PASS');
+    if (planEl) planEl.innerText = planTitle;
+    if (expEl) expEl.innerText = expiryText;
+    if (keyEl) keyEl.innerText = keyVal;
+}
+
+function renderLicenseHistory(data) {
+    const card = document.getElementById('license-history-card');
+    const listEl = document.getElementById('license-history-list');
+    if (!card || !listEl) return;
+    const items = Array.isArray(data && data.license_history) ? data.license_history : [];
+    if (!items.length) {
+        card.classList.add('hidden');
+        return;
+    }
+    card.classList.remove('hidden');
+    listEl.innerHTML = items.map(it => {
+        const code = String(it.token_code || '');
+        const pd = Number(it.plan_days || 30);
+        const st = String(it.status || 'UNUSED').toUpperCase();
+        const ts = String(it.redeemed_at || it.created_at || '').slice(0, 10);
+        return `
+            <div class="hp-card flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                <div class="flex items-center gap-2 min-w-0">
+                    <span class="mono font-semibold hp-text">${escapeHtml(code)}</span>
+                    <span class="mono hp-badge hp-badge-accent text-[10px]">${pd}D · ${escapeHtml(st)}</span>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <span class="mono text-[11px] hp-text-muted">${escapeHtml(ts)}</span>
+                    <button type="button" onclick="copyTrialKey('${escapeHtml(code)}')" class="hp-link-subtle text-[11px]">Copy</button>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+async function copyActiveLicenseKey() {
+    const el = document.getElementById('active-license-key');
+    const code = el ? el.innerText.trim() : '';
+    if (!code || code === '---') return;
+    await copyTrialKey(code);
+}
+
+function updatePendingLicenseButton() {
+    const btn = document.getElementById('btn-verify-pending-license');
+    if (!btn) return;
+    let pendingRef = '';
+    try {
+        pendingRef = localStorage.getItem('solabort_pending_license_ref') || '';
+    } catch (e) {}
+    btn.classList.toggle('hidden', !pendingRef);
+}
+
+async function redeemLicenseReference(refCode) {
+    if (!refCode || !currentDash || !currentDash.merchant) return false;
+    const m = currentDash.merchant;
+    if (!m.wallet) {
+        showToast('Bind your Solana wallet first, then tap Verify Recent Purchase.', true);
+        return false;
+    }
+    try {
+        const res = await apiFetch('/api/token/redeem', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                phone: m.phone,
+                email: m.email,
+                token_code: refCode,
+                solana_wallet: m.wallet,
+                wallet_type: m.wallet_type || 'non_custodial',
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            const detail = String(data.detail || '');
+            if (/already been redeemed/i.test(detail)) {
+                try { localStorage.removeItem('solabort_pending_license_ref'); } catch (e) {}
+                await refreshDashboard();
+                const activeCode = (currentDash && currentDash.subscription && currentDash.subscription.token_code) || '';
+                showToast(activeCode ? `License activated: ${activeCode}` : 'License is already active on your account!');
+                return true;
+            }
+            throw new Error(detail || 'Could not verify license payment yet.');
+        }
+        try { localStorage.removeItem('solabort_pending_license_ref'); } catch (e) {}
+        await refreshDashboard();
+        const activatedCode = (data.subscription && data.subscription.token_code) || '';
+        showToast(activatedCode ? `License activated! Key: ${activatedCode}` : 'License pass activated!');
+        return true;
+    } catch (e) {
+        showToast(e.message, true);
+        return false;
+    }
+}
+
+async function verifyPendingLicensePurchase() {
+    let ref = '';
+    try { ref = localStorage.getItem('solabort_pending_license_ref') || ''; } catch (e) {}
+    if (!ref) {
+        showToast('No pending Paystack license reference found.', 'info');
+        updatePendingLicenseButton();
+        return;
+    }
+    const btn = document.getElementById('btn-verify-pending-license');
+    return withButtonBusy(btn, async () => {
+        await redeemLicenseReference(ref);
+        updatePendingLicenseButton();
+    });
+}
+
+async function handleLicenseRedirectOnBoot() {
+    try {
+        const search = new URLSearchParams(window.location.search || '');
+        const ref = (search.get('license_ref') || search.get('reference') || search.get('trxref') || '').trim();
+        if (!ref) return;
+        search.delete('license_ref');
+        search.delete('reference');
+        search.delete('trxref');
+        const cleanUrl = window.location.pathname + (search.toString() ? `?${search.toString()}` : '');
+        try { history.replaceState({}, '', cleanUrl); } catch (e) {}
+        if (!currentDash) {
+            try { localStorage.setItem('solabort_pending_license_ref', ref); } catch (e) {}
+            return;
+        }
+        navigatePage('license', false);
+        await redeemLicenseReference(ref);
+        updatePendingLicenseButton();
+    } catch (e) {}
+}
+
 async function buyTokenAction(planDays, triggerBtn = null) {
     const btn = triggerBtn || document.getElementById(planDays === 7 ? 'btn-buy-7d' : 'btn-buy-30d');
     return withButtonBusy(btn, async () => {
@@ -3406,8 +4643,15 @@ async function buyTokenAction(planDays, triggerBtn = null) {
             });
             const data = await res.json();
             if (!res.ok) throw new Error(data.detail || 'Checkout failed.');
+            if (data.reference) {
+                try {
+                    localStorage.setItem('solabort_pending_license_ref', data.reference);
+                    localStorage.setItem('last_license_ref', data.reference);
+                } catch (e) {}
+                updatePendingLicenseButton();
+            }
             if (data.checkout_url) window.open(data.checkout_url, '_blank');
-            showToast(`Paystack checkout opened (Ref: ${data.reference}). Complete payment first, then paste your reference/code to redeem.`);
+            showToast(`Paystack checkout opened (Ref: ${data.reference}). Return here or tap Verify Recent Purchase after paying.`);
         } catch (e) {
             showToast(e.message, true);
         }
@@ -3425,15 +4669,20 @@ function populateAccountProfileForm(m, forceReset = false) {
     const badge = document.getElementById('prof-phone-verified-badge');
 
     const keepActiveEdits = !forceReset && activePage === 'account';
-    const needsPhone = Boolean(m.needs_phone_binding || String(m.phone || '').startsWith('google:'));
+    const needsPhone = Boolean(
+        m.needs_phone_binding
+        || String(m.phone || '').startsWith('google:')
+        || String(m.phone || '').startsWith('wallet:')
+    );
     if (!keepActiveEdits || !nameEl.value) {
         if (nameEl) nameEl.value = m.name || '';
         if (emailEl) emailEl.value = m.email || '';
         if (phoneEl) phoneEl.value = needsPhone ? '' : (m.phone || '');
     }
     if (curPwEl) {
-        curPwEl.placeholder = needsPhone
-            ? 'Optional while binding WhatsApp after Google sign-in'
+        const hasPw = m.has_password !== false;
+        curPwEl.placeholder = !hasPw
+            ? (needsPhone ? 'Optional while binding WhatsApp after sign-in' : 'Optional until you set a password')
             : 'Required for email/phone/pw changes';
     }
     if (forceReset) {
@@ -3468,35 +4717,21 @@ function onProfPhoneInputChange() {
     const phoneEl = document.getElementById('prof-phone');
     const badge = document.getElementById('prof-phone-verified-badge');
     const sendBtn = document.getElementById('btn-prof-send-otp');
+    const otpRow = document.getElementById('prof-otp-row');
     const curVal = phoneEl ? phoneEl.value.trim() : '';
     const savedPhone = (currentDash && currentDash.merchant && currentDash.merchant.phone) || '';
 
+    if (badge) badge.classList.add('hidden');
+    if (sendBtn) sendBtn.classList.add('hidden');
+    if (otpRow) otpRow.classList.add('hidden');
+
     if (profVerifiedPhoneKey && curVal === profVerifiedPhoneKey && profVerifiedPhoneToken) {
-        if (badge) {
-            badge.innerText = 'Verified';
-            badge.className = 'mono hp-badge hp-badge-accent text-[10px]';
-            badge.classList.remove('hidden');
-        }
-        if (sendBtn) sendBtn.innerText = 'Re-verify';
         return;
     }
     if (curVal === savedPhone && currentDash && currentDash.merchant && currentDash.merchant.phone_verified) {
-        if (badge) {
-            badge.innerText = 'Verified';
-            badge.className = 'mono hp-badge hp-badge-accent text-[10px]';
-            badge.classList.remove('hidden');
-        }
-        if (sendBtn) sendBtn.innerText = 'Re-verify';
         return;
     }
-
     profVerifiedPhoneToken = '';
-    if (badge) {
-        badge.innerText = curVal === savedPhone ? 'Unverified' : 'Verify New Number';
-        badge.className = 'mono hp-badge hp-badge-warn text-[10px]';
-        badge.classList.remove('hidden');
-    }
-    if (sendBtn) sendBtn.innerText = 'Verify Phone';
 }
 
 async function sendProfilePhoneOtp() {
@@ -3575,9 +4810,16 @@ async function saveProfileSettings() {
         const m = (currentDash && currentDash.merchant) || {};
         const emailChanged = email && email.toLowerCase() !== (m.email || '').toLowerCase();
         const phoneChanged = phone && phone.toLowerCase() !== (m.phone || '').toLowerCase();
-        const needsInitialGoogleSetup = Boolean(m.needs_phone_binding && m.auth_provider === 'google');
+        const hasPassword = m.has_password !== false;
+        const needsInitialPhoneBind = Boolean(
+            m.needs_phone_binding && (m.auth_provider === 'google' || m.auth_provider === 'solana_wallet')
+        );
+        const canSkipCurrentPw = !hasPassword && (
+            (new_password && !emailChanged && (!phoneChanged || needsInitialPhoneBind))
+            || (phoneChanged && needsInitialPhoneBind && !emailChanged)
+        );
 
-        if ((emailChanged || phoneChanged || new_password) && !current_password && !needsInitialGoogleSetup) {
+        if ((emailChanged || phoneChanged || new_password) && !current_password && !canSkipCurrentPw) {
             showToast('Enter your current password to change email, bound phone, or password.', true);
             const curEl = document.getElementById('prof-cur-pw');
             if (curEl) curEl.focus();
@@ -3769,7 +5011,7 @@ function buildDepositSolanaUri(wallet, rawAmount, token = null) {
     if (tok === 'USDC' && runtimeInfo.usdc_mint) {
         params.set('spl-token', runtimeInfo.usdc_mint);
     }
-    params.set('label', `HivePay ${tok} Deposit`);
+    params.set('label', `Solabort ${tok} Deposit`);
     const qs = params.toString();
     return qs ? `solana:${cleanWallet}?${qs}` : `solana:${cleanWallet}`;
 }
@@ -3949,7 +5191,7 @@ function renderDepositWithdrawPanel(data) {
     updateDepositNairaEstimate();
 
     if (m.wallet_type === 'custodial') {
-        banner.innerHTML = '<strong class="hp-text">Easy Wallet active:</strong> Withdraw any SOL amount or sweep 100% anytime.';
+        banner.innerHTML = '<strong class="hp-text">Easy Wallet active:</strong> Send SOL to any student wallet or withdraw anytime.';
         btnW.disabled = false;
     } else {
         banner.innerHTML = '<strong class="hp-accent-text">Pro Wallet active:</strong> Funds stay directly inside Pollar, Phantom, or Solflare.';
@@ -4135,12 +5377,12 @@ async function depositFromMainWallet() {
                 }
                 _renderDepositStatusDom(
                     out,
-                    `Ready for ${amt} ${tok} — scan QR or tap Open App. `,
+                    `Ready for ${amt} ${tok}: scan QR or tap Open App. `,
                     payUrl,
                     'Open App \u2192',
                     ''
                 );
-                showToast(`Ready for ${amt} ${tok} — scan QR or tap Open App.`);
+                showToast(`Ready for ${amt} ${tok}: scan QR or tap Open App.`);
             }
         } catch (e) {
             showToast(e.message, true);
@@ -4199,7 +5441,7 @@ async function depositWithPaystack() {
             if (!res.ok) throw new Error(data.detail || 'Paystack deposit failed.');
             if (data.checkout_url) window.open(data.checkout_url, '_blank');
             if (out) {
-                out.innerHTML = `Paystack opened (${escapeHtml(data.reference)}, &#8358;${data.amount_naira}). Send <code class="mono">!paid ${escapeHtml(data.reference)}</code> after payment.`;
+                out.innerHTML = `Paystack opened (${escapeHtml(data.reference)}, &#8358;${data.amount_naira}). Reply <code class="mono">I paid ${escapeHtml(data.reference)}</code> after payment.`;
                 out.classList.remove('hidden');
             }
             showToast(`Paystack checkout opened for ${amt} SOL (₦${data.amount_naira}).`);
@@ -4307,31 +5549,31 @@ function updatePlaygroundTapChips(replyText) {
         chips.push({ cmd, role, label: label || cmd });
     };
 
-    const confirmMatch = text.match(/!confirm\s+([A-Za-z0-9_-]+)/i);
+    const confirmMatch = text.match(/(?:!confirm|confirm\s+(?:order|request)?)\s+#?([A-Za-z0-9_-]+)/i);
     if (confirmMatch) {
-        addChip(`!confirm ${confirmMatch[1]}`, 'merchant', `!confirm ${confirmMatch[1]} (Merchant)`);
+        addChip(`Confirm order ${confirmMatch[1]}`, 'merchant', `Confirm #${confirmMatch[1]} (Merchant)`);
     }
-    const paidMatch = text.match(/!paid\s+([A-Za-z0-9_-]+)/i);
+    const paidMatch = text.match(/(?:!paid|i\s+paid)\s+([A-Za-z0-9_-]+)/i);
     if (paidMatch) {
-        addChip(`!paid ${paidMatch[1]}`, 'buyer');
+        addChip(`I paid ${paidMatch[1]}`, 'buyer');
     }
-    const verifyMatch = text.match(/!verify\s+([A-Za-z0-9_-]+)/i);
+    const verifyMatch = text.match(/(?:!verify|\bverify)\s+(tx_[A-Za-z0-9_-]+)/i);
     if (verifyMatch) {
-        addChip(`!verify ${verifyMatch[1]}`, 'buyer');
+        addChip(`Verify ${verifyMatch[1]}`, 'buyer');
     }
 
-    if (/!buy/i.test(text) || /stock/i.test(text)) {
-        addChip('!buy 0.05', 'buyer');
+    if (/!buy|\bbuy\s+\d/i.test(text) || /stock/i.test(text)) {
+        addChip('Buy 0.05 SOL', 'buyer');
     }
-    if (/!balance/i.test(text) || confirmMatch) {
-        addChip('!balance', 'merchant');
+    if (/!balance|\bbalance\b/i.test(text) || confirmMatch) {
+        addChip('Check my balance', 'merchant');
     }
-    addChip('!wallet', 'buyer');
-    addChip('!stock', 'buyer');
-    addChip('!help', 'buyer');
+    addChip('Show my wallet', 'buyer', 'My wallet');
+    addChip('Check stock', 'buyer');
+    addChip('What can you do?', 'buyer');
 
     wrap.innerHTML = `<span class="text-[11px] hp-text-muted">Quick replies:</span>` + chips.slice(0, 5).map(c =>
-        `<button type="button" onclick="runPlaygroundPreset('${escapeHtml(c.cmd)}', '${escapeHtml(c.role)}')" class="btn-snap hp-chip-btn">${escapeHtml(c.label)}</button>`
+        `<div class="inline-flex"><button type="button" onclick="runPlaygroundPreset('${escapeHtml(c.cmd)}', '${escapeHtml(c.role)}')" class="btn-snap hp-chip-btn">${escapeHtml(c.label)}</button></div>`
     ).join('');
 }
 
@@ -4339,7 +5581,7 @@ function clearPlaygroundChat() {
     clearToast();
     const log = document.getElementById('pg-chat-log');
     if (log) {
-        log.innerHTML = '<div id="pg-empty-hint" class="text-center py-6 text-xs hp-text-muted">Pick a preset above or type a message (<code class="mono">!help</code>, <code class="mono">!buy 0.1</code>).</div>';
+        log.innerHTML = '<div id="pg-empty-hint" class="text-center py-6 text-xs hp-text-muted">Pick a preset or type naturally (<code class="mono">Buy 0.1 SOL</code>, <code class="mono">Check my balance</code>).</div>';
     }
     updatePlaygroundTapChips('');
 }
@@ -4455,7 +5697,7 @@ function renderAdminStats(s) {
                     <td class="mono font-semibold hp-text">&#8358;${Number(q.amount_naira || 0).toLocaleString()}<div class="text-[10px] hp-text-muted">${Number(q.amount_sol || 0).toFixed(4)} SOL</div></td>
                     <td>
                         <div class="flex items-center gap-2">
-                            <input id="${inputId}" type="text" placeholder="OPay / Bank Ref" value="OPAY-${escapeHtml((q.reference || '').slice(-6))}"
+                            <input id="${inputId}" type="text" placeholder="Bank Payout Ref" value="BANK-${escapeHtml((q.reference || '').slice(-6))}"
                                 class="hp-input mono w-32 px-2 py-1 text-[11px]">
                             <button type="button" onclick="adminSettleT1Order('${escapeHtml(q.reference)}', '${inputId}', this)"
                                 class="btn-snap hp-btn-primary px-2.5 py-1 text-[11px] whitespace-nowrap">
@@ -4478,7 +5720,7 @@ function renderAdminStats(s) {
                     : (mr.payout_account_number ? `${escapeHtml(mr.payout_bank_name)} ${escapeHtml(mr.payout_account_number)}` : 'Direct / N/A');
                 const modeText = mr.payment_routing_mode === 'own_paystack'
                     ? 'Own Paystack'
-                    : (mr.payment_routing_mode === 'platform_paystack_t1' ? 'HivePay T+1' : 'Own OPay (DM)');
+                    : (mr.payment_routing_mode === 'platform_paystack_t1' ? 'Solabort T+1' : 'Own Bank Transfer (DM)');
                 return `<tr>
                     <td class="font-medium hp-text">${escapeHtml(mr.name)}<div class="text-[10px] hp-text-muted">${escapeHtml(mr.email)}</div></td>
                     <td class="mono">${escapeHtml(mr.phone)} ${mr.phone_verified ? '<span class="hp-accent-text">&#10003;</span>' : ''}</td>
@@ -4509,7 +5751,7 @@ async function adminSettleT1Order(reference, inputId, btnEl) {
     const inp = document.getElementById(inputId);
     const payout_reference = inp ? inp.value.trim() : '';
     if (!payout_reference) {
-        showToast('Enter the OPay / bank transfer payout reference first.', true);
+        showToast('Enter the bank transfer payout reference first.', true);
         if (inp) inp.focus();
         return;
     }

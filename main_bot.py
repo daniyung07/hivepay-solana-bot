@@ -550,7 +550,7 @@ def run_bot() -> None:
     active_chat_title: str = ""
 
     logger.info("============================================================")
-    logger.info("🚀 Starting HivePay Solana Tip, Escrow & Bounty WhatsApp Bot")
+    logger.info("🚀 Starting Solabort Solana Tip, Escrow & Bounty WhatsApp Bot")
     logger.info("Controls: [p] Pause/Resume scanning | [q] Clean Shutdown")
     logger.info("Listening for: !balance, !send, !bounty, !done, !bounties, !help")
     logger.info("============================================================")

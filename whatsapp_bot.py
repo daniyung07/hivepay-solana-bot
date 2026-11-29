@@ -28,6 +28,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
+from urllib.parse import urlparse
 
 import emoji
 try:
@@ -82,6 +83,43 @@ def resolve_chrome_profile_dir(profile_dir: Path) -> Path:
         short_dir.mkdir(parents=True, exist_ok=True)
         return short_dir.resolve()
     return resolved
+
+
+_LOCAL_URL_HOSTNAMES = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+
+
+def _effective_public_base_url() -> str:
+    """Resolve active public dashboard URL dynamically without leaking .railway.app."""
+    env_pub = os.getenv("PUBLIC_BASE_URL")
+    env_web = os.getenv("WEB_PORTAL_URL")
+    candidates = [
+        env_pub if env_pub is not None else PUBLIC_BASE_URL,
+        env_web if env_web is not None else "",
+    ]
+    valid_urls: List[Tuple[str, str]] = []
+    for raw in candidates:
+        cleaned = (raw or "").strip().rstrip("/")
+        if not cleaned:
+            continue
+        try:
+            parsed = urlparse(cleaned)
+        except Exception:
+            continue
+        scheme = (parsed.scheme or "").lower()
+        netloc = (parsed.netloc or "").strip()
+        hn = (parsed.hostname or "").strip().lower().rstrip(".")
+        if scheme not in ("http", "https") or not netloc or not hn:
+            continue
+        if hn == "railway.app" or hn.endswith(".railway.app"):
+            continue
+        valid_urls.append((cleaned, hn))
+
+    for url, hn in valid_urls:
+        if hn not in _LOCAL_URL_HOSTNAMES:
+            return url
+    if valid_urls:
+        return valid_urls[0][0]
+    return "https://solabort.vercel.app"
 
 
 def kill_stale_profile_processes(profile_dir: Path) -> None:
@@ -192,7 +230,7 @@ class SolanaWhatsAppBot:
                 acc = solana_db.get_merchant_by_id(self.merchant_id)
                 merchant = acc.get("merchant") if acc else None
                 phone = (merchant or {}).get("phone") or self.bound_phone or "unknown"
-                email = (merchant or {}).get("email") or self.bound_email or "unknown@hivepay.trade"
+                email = (merchant or {}).get("email") or self.bound_email or "unknown@solabort.trade"
                 wallet = (merchant or {}).get("wallet") or ""
                 wtype = (merchant or {}).get("wallet_type") or "non_custodial"
                 solana_db.upsert_whatsapp_session(
@@ -490,7 +528,7 @@ class SolanaWhatsAppBot:
                 qr_ok = self.capture_qr_code()
                 if qr_ok:
                     saw_qr = True
-                    msg = f"Scan QR code in your Dashboard ({PUBLIC_BASE_URL}/dashboard) to link WhatsApp."
+                    msg = f"Scan QR code in your Dashboard ({_effective_public_base_url()}/dashboard) to link WhatsApp."
                     self._write_session_state("NEEDS_QR", msg, qr_available=True, qr_data=self._last_qr_data)
                 else:
                     if not logged_dom_diag and (now - start_time) >= 15.0:
@@ -544,7 +582,7 @@ class SolanaWhatsAppBot:
 
             time.sleep(0.5)
 
-        logger.warning("⚠️ Login wait timed out. Please check the browser window or %s/dashboard.", PUBLIC_BASE_URL)
+        logger.warning("⚠️ Login wait timed out. Please check the browser window or %s/dashboard.", _effective_public_base_url())
         self._write_session_state(
             "OFFLINE",
             "WhatsApp Web login timed out after waiting for QR scan/sync. Click Launch & Generate QR to try again.",

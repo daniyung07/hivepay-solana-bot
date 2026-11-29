@@ -11,10 +11,11 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import time
 from typing import Any, Dict, Optional
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -27,6 +28,7 @@ import solana_db
 import solana_engine
 from routers.deps import (
     SESSION_COOKIE_NAME,
+    build_tier_info,
     extract_auth_token,
     get_authenticated_context,
     get_session_manager,
@@ -36,7 +38,7 @@ from routers.deps import (
 )
 from routers.rate_limit import enforce_rate_limit
 
-logger = logging.getLogger("HivePayAuthRouter")
+logger = logging.getLogger("SolabortAuthRouter")
 router = APIRouter()
 
 
@@ -82,19 +84,123 @@ class GoogleAuthRequest(BaseModel):
     terms_accepted: bool = True
 
 
+class WalletNonceRequest(BaseModel):
+    wallet_pubkey: str
+
+
+class WalletVerifyRequest(BaseModel):
+    wallet_pubkey: str
+    nonce: str
+    signature: Any
+    name: Optional[str] = ""
+    terms_accepted: bool = True
+
+
 _SUPABASE_GOOGLE_CACHE: Dict[str, Any] = {"checked_at": 0.0, "enabled": False}
 
 
+_LOCAL_HOSTNAMES = {"localhost", "127.0.0.1", "::1", "0.0.0.0", "testserver", "testclient"}
+
+
+def _extract_hostname(raw: str) -> str:
+    txt = (raw or "").strip()
+    if not txt:
+        return ""
+    try:
+        parsed = urlparse(txt if "://" in txt else f"//{txt}")
+        return (parsed.hostname or "").strip().lower().rstrip(".")
+    except Exception:
+        return ""
+
+
+def _is_railway_hostname(hostname: str) -> bool:
+    hn = (hostname or "").strip().lower().rstrip(".")
+    return hn == "railway.app" or hn.endswith(".railway.app")
+
+
+def _is_local_hostname(hostname: str) -> bool:
+    hn = (hostname or "").strip().lower().rstrip(".")
+    return hn in _LOCAL_HOSTNAMES
+
+
+def _is_valid_host_header(val: str) -> bool:
+    txt = (val or "").strip()
+    if not txt:
+        return False
+    if not re.fullmatch(r"(\[[0-9a-fA-F:]+\]|[a-zA-Z0-9.-]+)(:\d{1,5})?", txt):
+        return False
+    return bool(_extract_hostname(txt))
+
+
+DEFAULT_PUBLIC_BASE_URL = "https://solabort.vercel.app"
+_ALLOWED_PUBLIC_HOSTS = {
+    "solabort.vercel.app",
+    "solabot.vercel.app",
+    "localhost",
+    "127.0.0.1",
+    "testserver",
+}
+
+
+def _get_allowed_origin_hosts() -> set[str]:
+    hosts = set(_ALLOWED_PUBLIC_HOSTS)
+    for raw in (os.getenv("PUBLIC_BASE_URL"), os.getenv("WEB_PORTAL_URL"), PUBLIC_BASE_URL):
+        hn = _extract_hostname(raw or "")
+        if hn and not _is_railway_hostname(hn):
+            hosts.add(hn)
+    for raw_item in (os.getenv("ALLOWED_PUBLIC_HOSTS") or "").split(","):
+        hn = _extract_hostname(raw_item)
+        if hn and not _is_railway_hostname(hn):
+            hosts.add(hn)
+    return hosts
+
+
+def _configured_public_origin() -> str:
+    for raw in (os.getenv("PUBLIC_BASE_URL"), os.getenv("WEB_PORTAL_URL"), PUBLIC_BASE_URL):
+        cleaned = (raw or "").strip().rstrip("/")
+        if not cleaned:
+            continue
+        try:
+            parsed = urlparse(cleaned)
+        except Exception:
+            continue
+        scheme = (parsed.scheme or "").lower()
+        netloc = (parsed.netloc or "").strip()
+        hn = (parsed.hostname or "").strip().lower().rstrip(".")
+        if scheme not in ("http", "https") or not netloc or not hn:
+            continue
+        if _is_railway_hostname(hn) or _is_local_hostname(hn):
+            continue
+        return f"{scheme}://{netloc}".rstrip("/")
+    return ""
+
+
 def _get_request_origin(request: Request) -> str:
-    fwd_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
-    fwd_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
-    if fwd_host:
-        proto = fwd_proto or request.url.scheme or "http"
-        return f"{proto}://{fwd_host}".rstrip("/")
-    env_base = (os.getenv("PUBLIC_BASE_URL") or PUBLIC_BASE_URL or "").strip().rstrip("/")
-    if env_base and not env_base.startswith("http://localhost"):
-        return env_base
-    return str(request.base_url).rstrip("/")
+    raw_xfp = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    raw_xfh = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    raw_host = (request.headers.get("host") or "").split(",")[0].strip()
+    allowed_hosts = _get_allowed_origin_hosts()
+    for cand in (raw_xfh, raw_host):
+        if not _is_valid_host_header(cand):
+            continue
+        hn = _extract_hostname(cand)
+        if not hn or _is_railway_hostname(hn) or hn not in allowed_hosts:
+            continue
+        if raw_xfp in ("http", "https"):
+            proto = raw_xfp
+        elif hn.endswith(".vercel.app"):
+            proto = "https"
+        else:
+            proto = (request.url.scheme or "http").lower()
+        return f"{proto}://{cand}".rstrip("/")
+    configured = _configured_public_origin()
+    if configured:
+        return configured
+    base = str(request.base_url).rstrip("/")
+    base_hn = _extract_hostname(base)
+    if base_hn in allowed_hosts and not _is_railway_hostname(base_hn):
+        return base
+    return DEFAULT_PUBLIC_BASE_URL
 
 
 def _is_supabase_google_enabled() -> bool:
@@ -155,13 +261,15 @@ def _finalize_google_merchant_login(
     sess = solana_db.create_auth_session(mid, ttl_days=SESSION_TOKEN_TTL_DAYS)
     settings = solana_db.get_merchant_settings(mid, include_secrets=False)
     wa_sess = get_session_manager().get_status(mid, merchant=acct)
+    sub = res.get("subscription")
     return {
         "success": True,
         "created": bool(res.get("created")),
         "token": sess["token"],
         "is_admin": is_platform_admin(acct),
+        **build_tier_info(acct, sub),
         "merchant": acct,
-        "subscription": res.get("subscription"),
+        "subscription": sub,
         "settings": settings,
         "whatsapp_session": wa_sess,
     }
@@ -250,6 +358,9 @@ def api_register_merchant(req: RegisterMerchantRequest, request: Request):
         req_wtype = (req.wallet_type or "custodial").strip().lower()
         if req_wtype not in ("custodial", "non_custodial"):
             req_wtype = "custodial"
+        clean_req_wallet = (req.wallet or "").strip()
+        if req_wtype == "non_custodial" and clean_req_wallet and not solana_engine.is_valid_pubkey(clean_req_wallet):
+            raise HTTPException(status_code=400, detail="Invalid Solana public wallet address.")
         phone_verified = solana_db.consume_phone_verification_token(
             req.phone,
             req.phone_verification_token or "",
@@ -259,7 +370,7 @@ def api_register_merchant(req: RegisterMerchantRequest, request: Request):
             email=req.email,
             phone=req.phone,
             password=req.password,
-            wallet=req.wallet or "",
+            wallet=clean_req_wallet,
             wallet_type=req_wtype,
             terms_accepted=bool(req.terms_accepted),
             phone_verified=phone_verified,
@@ -270,7 +381,7 @@ def api_register_merchant(req: RegisterMerchantRequest, request: Request):
         if req_engine not in ("baileys", "selenium") or not _cfg.ENABLE_SELENIUM_ENGINE:
             req_engine = "baileys"
         solana_db.update_merchant_settings(mid, {"whatsapp_engine": req_engine})
-        if req.terms_accepted and not (req.wallet or "").strip() and req_wtype == "custodial":
+        if req.terms_accepted and not clean_req_wallet and req_wtype == "custodial":
             cust_user = solana_db.create_custodial_user(
                 solana_db._wallet_table_handle(acct["phone"]),
                 overwrite=False,
@@ -282,6 +393,11 @@ def api_register_merchant(req: RegisterMerchantRequest, request: Request):
                 terms_accepted=True,
             )
             acct = updated["merchant"]
+        elif req_wtype == "non_custodial" and clean_req_wallet:
+            solana_db.link_non_custodial_wallet(
+                solana_db._wallet_table_handle(acct["phone"]),
+                clean_req_wallet,
+            )
 
         sess = solana_db.create_auth_session(mid, ttl_days=SESSION_TOKEN_TTL_DAYS)
         settings = solana_db.get_merchant_settings(mid, include_secrets=False)
@@ -291,6 +407,7 @@ def api_register_merchant(req: RegisterMerchantRequest, request: Request):
             "success": True,
             "token": sess["token"],
             "is_admin": is_platform_admin(acct),
+            **build_tier_info(acct, None),
             "merchant": acct,
             "subscription": None,
             "settings": settings,
@@ -326,6 +443,7 @@ def api_login_merchant(req: LoginMerchantRequest, request: Request):
             "success": True,
             "token": sess["token"],
             "is_admin": is_platform_admin(merchant),
+            **build_tier_info(merchant, res.get("subscription")),
             **res,
             "settings": settings,
             "whatsapp_session": wa_sess,
@@ -524,10 +642,15 @@ def api_auth_me(request: Request):
     )
     sol_rate = float((ctx.get("settings") or {}).get("sol_naira_rate") or 93500.0)
     market_rates = solana_engine.get_sol_market_rates(sol_rate)
+    license_history = solana_db.list_merchant_license_history(
+        merchant["phone"],
+        merchant_email=merchant.get("email"),
+    )
 
     return {
         "authenticated": True,
         "is_admin": is_platform_admin(merchant),
+        **build_tier_info(merchant, ctx.get("subscription")),
         "merchant": merchant,
         "wallet_balance_sol": balance_sol,
         "wallet_balance_usdc": balance_usdc,
@@ -535,6 +658,7 @@ def api_auth_me(request: Request):
         "solana_cluster": cluster,
         "is_devnet": is_devnet,
         "subscription": ctx["subscription"],
+        "license_history": license_history,
         "settings": ctx["settings"],
         "whatsapp_session": ctx["whatsapp_session"],
         "progression": progression,
@@ -705,6 +829,147 @@ def api_google_auth_exchange(req: GoogleAuthRequest, request: Request):
         )
         resp = JSONResponse(content=payload)
         set_auth_cookie(resp, request, payload["token"])
+        return resp
+    except solana_db.SolanaDBError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+
+def _decode_solana_signature(raw_sig: Any):
+    """Parse an Ed25519 signature from bytes list, Base64, or Base58 into a solders Signature."""
+    from solders.signature import Signature
+
+    if isinstance(raw_sig, list):
+        if len(raw_sig) != 64:
+            raise ValueError("Signature byte array must be 64 bytes.")
+        return Signature.from_bytes(bytes(int(b) & 0xFF for b in raw_sig))
+
+    s = str(raw_sig or "").strip()
+    if not s:
+        raise ValueError("Signature is required.")
+
+    # Try Base58 first if it looks like a 64-byte Base58 signature
+    try:
+        return Signature.from_string(s)
+    except Exception:
+        pass
+
+    # Fallback to Base64 (standard browser Uint8Array -> btoa encoding)
+    try:
+        padded = s + ("=" * ((4 - len(s) % 4) % 4))
+        raw_bytes = base64.b64decode(padded, validate=True)
+        if len(raw_bytes) == 64:
+            return Signature.from_bytes(raw_bytes)
+    except Exception:
+        pass
+
+    raise ValueError("Invalid Solana Ed25519 signature encoding.")
+
+
+@router.post("/api/auth/wallet/nonce")
+def api_wallet_auth_nonce(req: WalletNonceRequest, request: Request):
+    """Issue a single-use 5-minute Sign-In With Solana (SIWS) challenge message."""
+    enforce_rate_limit(
+        request,
+        action="login",
+        subject="wallet_nonce",
+        per_subject_limit=30,
+        per_ip_limit=60,
+        window_seconds=60,
+    )
+    pk_str = (req.wallet_pubkey or "").strip()
+    if not solana_engine.is_valid_pubkey(pk_str):
+        raise HTTPException(status_code=400, detail="Invalid Solana wallet public key.")
+
+    nonce = secrets.token_urlsafe(24)
+    origin = _get_request_origin(request)
+    issued_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    message = (
+        f"Sign in to Solabort\n"
+        f"Domain: {origin}\n"
+        f"Wallet: {pk_str}\n"
+        f"Nonce: {nonce}\n"
+        f"Issued At: {issued_at}"
+    )
+    solana_db.set_system_kv(
+        f"siws_nonce:{nonce}",
+        json.dumps({"pubkey": pk_str, "message": message, "exp": time.time() + 300}),
+    )
+    return {"success": True, "nonce": nonce, "message": message, "expires_in": 300}
+
+
+@router.post("/api/auth/wallet/verify")
+def api_wallet_auth_verify(req: WalletVerifyRequest, request: Request):
+    """Verify Ed25519 signature over single-use SIWS nonce and issue HttpOnly session cookie."""
+    from solders.pubkey import Pubkey
+
+    enforce_rate_limit(
+        request,
+        action="login",
+        subject=req.wallet_pubkey,
+        per_subject_limit=20,
+        per_ip_limit=50,
+        window_seconds=60,
+    )
+    pk_str = (req.wallet_pubkey or "").strip()
+    nonce = (req.nonce or "").strip()
+    if not solana_engine.is_valid_pubkey(pk_str):
+        raise HTTPException(status_code=400, detail="Invalid Solana wallet public key.")
+    if not nonce:
+        raise HTTPException(status_code=400, detail="Challenge nonce is required.")
+
+    kv_key = f"siws_nonce:{nonce}"
+    raw_rec = solana_db.get_system_kv(kv_key)
+    # Consume immediately so nonces are strictly single-use
+    solana_db.set_system_kv(kv_key, "")
+    if not raw_rec:
+        raise HTTPException(status_code=401, detail="Invalid or already used sign-in challenge. Try again.")
+
+    try:
+        rec = json.loads(raw_rec)
+    except Exception:
+        raise HTTPException(status_code=401, detail="Corrupted sign-in challenge.")
+
+    if float(rec.get("exp") or 0) < time.time():
+        raise HTTPException(status_code=401, detail="Sign-in challenge expired. Try again.")
+    if str(rec.get("pubkey") or "").strip() != pk_str:
+        raise HTTPException(status_code=401, detail="Wallet public key does not match sign-in challenge.")
+
+    try:
+        pk_obj = Pubkey.from_string(pk_str)
+        sig_obj = _decode_solana_signature(req.signature)
+        msg_bytes = str(rec.get("message") or "").encode("utf-8")
+        verified = bool(sig_obj.verify(pk_obj, msg_bytes))
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail=f"Invalid wallet signature: {exc}") from exc
+
+    if not verified:
+        raise HTTPException(status_code=401, detail="Wallet signature verification failed.")
+
+    try:
+        res = solana_db.upsert_wallet_merchant(
+            wallet_pubkey=pk_str,
+            name=req.name or "",
+            terms_accepted=bool(req.terms_accepted),
+        )
+        acct = res["merchant"]
+        mid = int(acct["id"])
+        sess = solana_db.create_auth_session(mid, ttl_days=SESSION_TOKEN_TTL_DAYS)
+        settings = solana_db.get_merchant_settings(mid, include_secrets=False)
+        wa_sess = get_session_manager().get_status(mid, merchant=acct)
+        sub = res.get("subscription")
+        payload = {
+            "success": True,
+            "created": bool(res.get("created")),
+            "token": sess["token"],
+            "is_admin": is_platform_admin(acct),
+            **build_tier_info(acct, sub),
+            "merchant": acct,
+            "subscription": sub,
+            "settings": settings,
+            "whatsapp_session": wa_sess,
+        }
+        resp = JSONResponse(content=payload)
+        set_auth_cookie(resp, request, sess["token"])
         return resp
     except solana_db.SolanaDBError as err:
         raise HTTPException(status_code=400, detail=str(err))

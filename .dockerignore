@@ -24,3 +24,11 @@ audio_cache/
 session_state.json
 data/
 tmp/
+.vercel_empty/
+.pytest_cache/
+baileys_sessions/
+baileys_sessions_*/
+wa_session_*/
+sessions_*/
+.agents/
+ui_preview_data/

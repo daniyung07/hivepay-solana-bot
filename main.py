@@ -491,7 +491,7 @@ def process_confirmed_pollar_transactions(bot, settings_loader=None) -> int:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="HivePay Solana WhatsApp Runner")
+    parser = argparse.ArgumentParser(description="Solabort Solana WhatsApp Runner")
     parser.add_argument("--merchant-id", type=int, default=None)
     parser.add_argument("--merchant-email", type=str, default=None)
     parser.add_argument("--profile-dir", type=str, default=None)

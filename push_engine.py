@@ -1,7 +1,7 @@
 """
 push_engine.py
 VAPID Web Push key management and encrypted push delivery via Chrome / Firefox / Edge
-Service Workers even when the HivePay dashboard tab is completely closed.
+Service Workers even when the Solabort dashboard tab is completely closed.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from pywebpush import WebPushException, webpush
 
 import solana_db
 
-logger = logging.getLogger("HivePayWebPush")
+logger = logging.getLogger("SolabortWebPush")
 _VAPID_LOCK = threading.Lock()
 
 
@@ -46,7 +46,7 @@ def get_vapid_claim_sub() -> str:
     raw = (
         os.getenv("VAPID_CLAIM_EMAIL", "").strip()
         or os.getenv("MERCHANT_EMAIL", "").strip()
-        or "alerts@hivepay.app"
+        or "alerts@solabort.app"
     )
     if raw.startswith("mailto:") or raw.startswith("https://"):
         return raw

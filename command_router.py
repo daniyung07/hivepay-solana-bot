@@ -14,7 +14,7 @@ import re
 import time
 import uuid
 from typing import Any, Dict, Optional, Tuple
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from solders.keypair import Keypair
 
@@ -36,6 +36,7 @@ import voice_engine
 logger = logging.getLogger(__name__)
 
 SUPPORTED_COMMANDS = (
+    "!start",
     "!help",
     "!balance",
     "!send",
@@ -48,6 +49,7 @@ SUPPORTED_COMMANDS = (
     "!done",
     "!bounties",
     "!buy",
+    "!price",
     "!paid",
     "!request",
     "!confirm",
@@ -63,12 +65,56 @@ SUPPORTED_COMMANDS = (
 )
 
 
+_LOCAL_URL_HOSTNAMES = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+
+
+def _is_railway_url_host(hostname: str) -> bool:
+    hn = (hostname or "").strip().lower().rstrip(".")
+    return hn == "railway.app" or hn.endswith(".railway.app")
+
+
+def _resolve_effective_url(prefer_web_portal: bool) -> str:
+    """Resolve dynamic public/portal URL, rejecting .railway.app and preferring non-local URLs."""
+    env_web = os.getenv("WEB_PORTAL_URL")
+    env_pub = os.getenv("PUBLIC_BASE_URL")
+    web_val = env_web if env_web is not None else WEB_PORTAL_URL
+    pub_val = env_pub if env_pub is not None else PUBLIC_BASE_URL
+    candidates = [web_val, pub_val] if prefer_web_portal else [pub_val, web_val]
+
+    valid_urls: list[tuple[str, str]] = []
+    for raw in candidates:
+        cleaned = (raw or "").strip().rstrip("/")
+        if not cleaned:
+            continue
+        try:
+            parsed = urlparse(cleaned)
+        except Exception:
+            continue
+        scheme = (parsed.scheme or "").lower()
+        netloc = (parsed.netloc or "").strip()
+        hn = (parsed.hostname or "").strip().lower().rstrip(".")
+        if scheme not in ("http", "https") or not netloc or not hn:
+            continue
+        if _is_railway_url_host(hn):
+            continue
+        valid_urls.append((cleaned, hn))
+
+    for url, hn in valid_urls:
+        if hn not in _LOCAL_URL_HOSTNAMES:
+            return url
+    if valid_urls:
+        return valid_urls[0][0]
+    return "https://solabort.vercel.app"
+
+
 def _effective_web_portal_url() -> str:
     """Resolve the active Pollar React portal URL or fallback to server PUBLIC_BASE_URL."""
-    raw = os.getenv("WEB_PORTAL_URL", WEB_PORTAL_URL or "").strip().rstrip("/")
-    if raw:
-        return raw
-    return os.getenv("PUBLIC_BASE_URL", PUBLIC_BASE_URL or "http://localhost:8000").strip().rstrip("/")
+    return _resolve_effective_url(prefer_web_portal=True)
+
+
+def _effective_public_base_url() -> str:
+    """Resolve the active public server base URL for user-facing links."""
+    return _resolve_effective_url(prefer_web_portal=False)
 
 
 def _sync_sender_from_supabase(norm_sender: str) -> Optional[Dict[str, Any]]:
@@ -149,7 +195,7 @@ CUSTODIAL_DISCLAIMER = (
     "⚠️ *Custodial Wallet Disclaimer:*\n"
     "The bot generated this wallet and stores its *encrypted private key* in SQLite so it "
     "can sign transfers, lock bounties, and deliver Paystack purchases instantly without manual approval.\n"
-    "🔐 Want full self-custody instead? Switch anytime with `!connect <your_phantom_or_solflare_address>`."
+    "🔐 Want full self-custody instead? Switch anytime by replying *Connect <your_phantom_or_solflare_address>*."
 )
 
 
@@ -175,6 +221,9 @@ def _default_merchant_settings() -> Dict[str, Any]:
         "enable_receipt_ocr": True,
         "enable_paystack_sales": True,
         "sol_naira_rate": env_rate,
+        "base_usd_ngn_rate": 1600.0,
+        "merchant_profit_margin_naira": 50.0,
+        "min_negotiation_margin_naira": 20.0,
         "has_custom_paystack_key": False,
         "paystack_secret_key": "",
         "enable_bounties": True,
@@ -182,7 +231,7 @@ def _default_merchant_settings() -> Dict[str, Any]:
         "allow_self_commands": os.getenv("ALLOW_SELF_COMMANDS", "true").strip().lower() in ("1", "true", "yes"),
         "enable_welcome_drip": True,
         "allowed_wallet_modes": "both",
-        "bot_display_name": "HivePay",
+        "bot_display_name": "Solabort",
         "has_paystack_account": False,
         "payment_routing_mode": "own_opay_manual",
         "payout_bank_name": "",
@@ -200,7 +249,7 @@ def _get_merchant_payment_mode(
     """
     Resolve effective fiat checkout mode:
     - "own_paystack": Merchant linked their own Paystack secret key (instant checkout & verify).
-    - "platform_paystack_t1": Merchant chose HivePay's platform Paystack key (instant verify; T+1 payout to merchant OPay).
+    - "platform_paystack_t1": Merchant chose Solabort's platform Paystack key (instant verify; T+1 payout to merchant OPay).
     - "own_opay_manual": Merchant receives OPay / direct bank transfer via DM with strict manual !confirm lock.
     """
     if merchant_rec is None:
@@ -290,7 +339,7 @@ def build_onboarding_menu(
 ) -> str:
     """Build the clear dual-wallet onboarding prompt respecting per-user allowed wallet modes."""
     _, settings = _resolve_active_merchant_context(merchant_id)
-    bot_name = settings.get("bot_display_name") or "HivePay"
+    bot_name = settings.get("bot_display_name") or "Solabort"
     allowed = settings.get("allowed_wallet_modes", "both")
 
     lines = [
@@ -351,55 +400,10 @@ def _looks_like_secret_leak(text: str) -> bool:
 
 def is_solana_command(message: str) -> bool:
     """
-    Check if a raw WhatsApp message starts with one of the supported
-    Solana bot commands, common greetings, or natural buy queries.
+    Check if a raw WhatsApp message maps to a routed Solana bot command.
+    Aligned 1:1 with `_parse_routed_command(message) is not None` so casual chat never hijacks threads.
     """
-    if not message or not isinstance(message, str):
-        return False
-    cleaned = message.strip()
-    if not cleaned:
-        return False
-
-    # Ignore negations in natural buy detection
-    has_negation = bool(
-        re.search(r"(?i)\b(?:don'?t|do\s+not|did\s+not|didn'?t|never|not|haven'?t|have\s+not|stop|avoid)\b", cleaned)
-    )
-    if not has_negation and re.search(r"(?i)\b(?:i want to buy|buy|request)\s+\d+(?:\.\d+)?\s*(?:sol)?\b", cleaned):
-        return True
-
-    first_word = cleaned.split()[0].lower()
-    norm = first_word.lstrip("!/")
-    cmd = f"!{norm}"
-    if cmd in SUPPORTED_COMMANDS:
-        return True
-    if norm in (
-        "help",
-        "balance",
-        "bounties",
-        "buy",
-        "paid",
-        "request",
-        "confirm",
-        "pay",
-        "accept",
-        "orders",
-        "requests",
-        "cancel",
-        "wallet",
-        "connect",
-        "verify",
-        "stock",
-        "hi",
-        "hello",
-        "hey",
-        "yo",
-        "start",
-        "menu",
-        "1",
-        "2",
-    ):
-        return True
-    return False
+    return _parse_routed_command(message) is not None
 
 
 def _clean_handle(raw_handle: str) -> str:
@@ -469,7 +473,7 @@ _OPTION_2_TRIGGERS = {
     "connect",
 }
 
-_GREETING_WORDS = {"hi", "hello", "hey", "yo", "start", "menu"}
+_GREETING_WORDS = {"hi", "hello", "hey", "yo", "menu"}
 _RECOGNIZED_ALIASES = set(SUPPORTED_COMMANDS) | {"!limit", "!available"}
 
 _SECRET_SECURITY_WARNING = (
@@ -668,11 +672,12 @@ def handle_onboarding_reply(
         return {
             "reply_text": (
                 "❌ *Wallet setup cancelled.*\n"
-                "Send `!help`, `!wallet`, or any command anytime to start again."
+                "Say *Help*, *My wallet*, or any message anytime to start again."
             ),
             "voice_file": None,
         }
     if cleaned.startswith(("!", "/")) and lower_cleaned.split()[0].lstrip("!/") in (
+        "start",
         "help",
         "stock",
         "limit",
@@ -684,6 +689,9 @@ def handle_onboarding_reply(
         "requests",
     ):
         return None
+    if re.sub(r"[!.,?]+$", "", lower_cleaned).strip() == "start":
+        merchant_rec, settings = _resolve_active_merchant_context(merchant_id)
+        return _handle_start(norm_sender, merchant_rec=merchant_rec, settings=settings)
 
     _, settings = _resolve_active_merchant_context(merchant_id)
     allowed_modes = settings.get("allowed_wallet_modes", "both")
@@ -881,7 +889,7 @@ def _should_deliver_sign_via_chrome_only(
                 "title": title_txt,
                 "body": f"{memo_part}To: {recip}. Tap to review and sign.",
                 "url": f"/sign/{tx_id}" if tx_id else "/dashboard/transfers",
-                "tag": f"hivepay-sign-{tx_id}" if tx_id else f"hivepay-sign-{mid}",
+                "tag": f"solabort-sign-{tx_id}" if tx_id else f"solabort-sign-{mid}",
                 "requireInteraction": True,
             },
         )
@@ -904,7 +912,7 @@ def _build_non_custodial_signing_reply(
     to_pk = pending_tx.get("recipient_pubkey") or unsigned_pkg.get("recipient_pubkey", "")
     amount_sol = float(pending_tx.get("amount_sol") or unsigned_pkg.get("amount_sol") or 0.0)
     cluster = unsigned_pkg.get("cluster") or SOLANA_CLUSTER or "devnet"
-    sign_url = f"{PUBLIC_BASE_URL}/sign/{tx_id}"
+    sign_url = f"{_effective_public_base_url()}/sign/{tx_id}"
     solana_pay_url = pending_tx.get("solana_pay_url") or unsigned_pkg.get("solana_pay_url", "")
     unsigned_tx_b64 = pending_tx.get("unsigned_tx_b64") or unsigned_pkg.get("unsigned_tx_b64", "")
 
@@ -928,7 +936,7 @@ def _build_non_custodial_signing_reply(
             "",
             f"📦 *Unsigned TX Payload (Base64):*\n`{unsigned_tx_b64}`",
             "",
-            f"✅ *After signing, confirm on-chain by replying:*\n`!verify {tx_id}` _(or `!verify {tx_id} <tx_signature>`)_",
+            f"✅ *After signing, confirm on-chain by replying:*\n`Verify {tx_id}` _(or `Verify {tx_id} <tx_signature>`)_",
         ]
     )
     return "\n".join(lines)
@@ -957,8 +965,8 @@ def _handle_connect(
                 "🔐 *Connect External Wallet (Self-Custody or Pollar)*\n"
                 f"🌐 *One-Tap Google / Email / Phantom Connect:*\n{connect_link}\n\n"
                 "Or paste your address directly:\n"
-                "Usage: `!connect <your_solana_public_address>`\n"
-                "Example: `!connect 9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM`\n\n"
+                "Reply: `Connect <your_solana_public_address>`\n"
+                "Example: `Connect 9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM`\n\n"
                 "⛔ _Security Note: ONLY paste your public wallet address (32–44 Base58 characters). "
                 "NEVER share a seed phrase or private key!_"
             ),
@@ -1111,30 +1119,93 @@ def _handle_wallet(
     }
 
 
-def _handle_help(settings: Optional[Dict[str, Any]] = None) -> Dict[str, Optional[str]]:
-    """Return the interactive WhatsApp command menu reflecting per-user active modules."""
+def _handle_start(
+    sender_handle: str,
+    merchant_rec: Optional[Dict[str, Any]] = None,
+    settings: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Optional[str]]:
+    """Seamless Solabort onboarding greeting for `!start` / `/start` / `wa.me/?text=!start`."""
     cfg = settings or _default_merchant_settings()
-    bot_name = cfg.get("bot_display_name") or "HivePay"
+    raw_name = (cfg.get("bot_display_name") or "Solabort").strip() or "Solabort"
+    bot_name = "Solabort" if raw_name.lower() == "hivepay" else raw_name
+    norm_sender = _clean_handle(sender_handle)
+    existing = _sync_sender_from_supabase(norm_sender) if norm_sender else None
+
+    if existing is None:
+        allowed = cfg.get("allowed_wallet_modes", "both")
+        solana_db.set_onboarding_state(norm_sender, "CHOOSE_MODE", pending_command="")
+        pollar_url = _build_pollar_connect_url(norm_sender)
+        lines = [
+            f"👋 *Welcome to {bot_name}!*",
+            "Trade SOL, send crypto, and pay in Naira right inside WhatsApp.",
+            "",
+        ]
+        if allowed == "custodial_only":
+            lines.append("1️⃣ *Option 1:* Reply `1` for an instant Easy Wallet (Bot-Managed).")
+        elif allowed == "non_custodial_only":
+            lines.append("2️⃣ *Option 2:* Paste your public Phantom/Solflare address (Pro Wallet).")
+        else:
+            lines.extend(
+                [
+                    "*Quick Setup — Choose Your Wallet:*",
+                    "1️⃣ *Option 1 (Easy Wallet):* Reply `1` for an auto-created wallet.",
+                    "2️⃣ *Option 2 (Pro Wallet):* Paste your Phantom/Solflare address.",
+                    f"3️⃣ *Or sign in with Google/Passkey:* {pollar_url}",
+                ]
+            )
+        lines.extend(
+            [
+                "",
+                "⚡ *Just chat naturally — try saying:*",
+                "• *Check my balance* — View wallet & SOL balance",
+                "• *Buy 0.1 SOL* — Buy SOL with Naira",
+                "• *Deposit* — Fund wallet or claim Devnet SOL",
+                "• *My wallet* — Manage wallet mode",
+                "• *Help* — Full menu",
+            ]
+        )
+        return {"reply_text": "\n".join(lines), "voice_file": None}
+
+    mode_label = _wallet_mode_label(existing.get("wallet_type", "custodial"))
+    lines = [
+        f"👋 *Welcome back to {bot_name}!*",
+        f"• *Wallet:* `{existing['pubkey']}`",
+        f"• *Mode:* {mode_label}",
+        "",
+        "⚡ *Just chat naturally — try saying:*",
+        "• *Check my balance* — Check live SOL balance",
+        "• *Buy 0.1 SOL* — Buy SOL with Naira",
+        "• *Deposit* — View deposit QR or Devnet faucet",
+        "• *My wallet* — Switch or inspect wallet",
+        "• *Help* — Full menu",
+    ]
+    return {"reply_text": "\n".join(lines), "voice_file": None}
+
+
+def _handle_help(settings: Optional[Dict[str, Any]] = None) -> Dict[str, Optional[str]]:
+    """Return the interactive WhatsApp menu reflecting per-user active modules."""
+    cfg = settings or _default_merchant_settings()
+    bot_name = cfg.get("bot_display_name") or "Solabort"
     voice_tag = "On" if cfg.get("enable_voice_receipts") else "Off"
     ocr_tag = "On" if cfg.get("enable_receipt_ocr", True) else "Off"
     allowed_modes = cfg.get("allowed_wallet_modes", "both")
 
     lines = [
         f"⚡ *{bot_name} Solana Crypto Merchant & Escrow Bot* ⚡",
-        "",
-        "🔐 *WALLET & SELF-CUSTODY COMMANDS:*",
-        "• *!wallet* — View your active wallet address, balance & custody mode.",
+        "_Just chat naturally in English or Pidgin:_ \n",
+        "🔐 *WALLET & SELF-CUSTODY:*",
+        "• *My wallet* — View your active wallet address, balance & custody mode.",
     ]
     if allowed_modes != "non_custodial_only":
-        lines.append("• *!wallet custodial* — Switch to an encrypted bot-managed wallet.")
+        lines.append("• *Switch to Easy Wallet* — Use an encrypted bot-managed wallet.")
     if allowed_modes != "custodial_only":
-        lines.append("• *!connect <pubkey>* — Connect your external Phantom/Solflare address.")
+        lines.append("• *Connect <pubkey>* — Connect your external Phantom/Solflare address.")
     lines.extend(
         [
-            "• *!verify [tx_id] [sig]* — Verify a signed self-custody transaction on-chain.",
-            "• *!balance* — View your wallet address, mode, and live SOL balance.",
-            "• *!deposit [faucet]* — View your deposit address/QR, buy via Paystack/OPay (`!buy`), or get Devnet SOL.",
-            "• *!withdraw <amount|all> <phantom_address>* — Withdraw SOL from your bot wallet to Phantom anytime.",
+            "• *Verify [tx_id] [sig]* — Verify a signed self-custody transaction on-chain.",
+            "• *Check my balance* — View your wallet address, mode, and live SOL balance.",
+            "• *Deposit* / *Claim Devnet SOL* — View deposit QR, buy with Naira, or get test SOL.",
+            "• *Withdraw <amount|all> <phantom_address>* — Withdraw SOL to Phantom anytime.",
             "",
         ]
     )
@@ -1142,10 +1213,10 @@ def _handle_help(settings: Optional[Dict[str, Any]] = None) -> Dict[str, Optiona
     if cfg.get("enable_paystack_sales", True):
         lines.extend(
             [
-                "🛍️ *BUYER COMMANDS (Paystack SOL Sales):*",
-                "• *!buy <amount_sol>* — Buy SOL with Naira (e.g. `!buy 0.1`)",
-                "• *!paid [reference]* — Verify your payment & receive SOL on-chain!",
-                "• *!stock* — Check available SOL liquidity & current Naira rate.",
+                "🛍️ *BUYING SOL (Naira & Paystack):*",
+                "• *Buy <amount> SOL* — Buy SOL with Naira (e.g. `Buy 0.1 SOL`)",
+                "• *I have paid [reference]* — Verify your payment & receive SOL on-chain!",
+                "• *Check stock* — Check available SOL liquidity & current Naira rate.",
                 "",
             ]
         )
@@ -1153,14 +1224,14 @@ def _handle_help(settings: Optional[Dict[str, Any]] = None) -> Dict[str, Optiona
     lines.extend(
         [
             "💸 *TRANSFERS & P2P:*",
-            "• *!send <amount> <@user|pubkey>* — Send SOL to any handle or address.",
+            "• *Send <amount> SOL to <@user|pubkey>* — Send SOL or USDC to any handle or address.",
         ]
     )
     if cfg.get("enable_p2p_requests", True):
         lines.extend(
             [
-                "• *!orders* — View pending P2P customer buy requests.",
-                "• *!confirm <request_id>* — Release SOL for a P2P buy request.",
+                "• *My orders* — View pending P2P customer buy requests.",
+                "• *Confirm order <id>* — Release SOL for a P2P/bank transfer order.",
             ]
         )
 
@@ -1169,9 +1240,9 @@ def _handle_help(settings: Optional[Dict[str, Any]] = None) -> Dict[str, Optiona
             [
                 "",
                 "🎯 *ESCROW BOUNTIES:*",
-                "• *!bounty <amount> <task>* — Lock SOL in an on-chain escrow bounty.",
-                "• *!done <bounty_id> <@winner>* — Release escrow bounty to winner.",
-                "• *!bounties* — View open escrow bounties.",
+                "• *Bounty <amount> <task>* — Lock SOL in an on-chain escrow bounty.",
+                "• *Done <bounty_id> <@winner>* — Release escrow bounty to winner.",
+                "• *Open bounties* — View open escrow bounties.",
             ]
         )
 
@@ -1916,6 +1987,478 @@ def _get_available_merchant_inventory(merchant_rec: Optional[Dict[str, Any]] = N
     return max(treasury_balance, merchant_balance)
 
 
+def get_platform_sol_naira_rate() -> float:
+    """
+    Return the authoritative platform SOL/NGN rate for Master Treasury flows (`DEP-*` and `platform_paystack_t1`).
+    Never reads merchant-editable `sol_naira_rate`.
+    """
+    import config as _cfg
+
+    try:
+        cfg_rate = float(
+            os.getenv("SOL_NAIRA_RATE", str(getattr(_cfg, "SOL_NAIRA_RATE", DEFAULT_SOL_NAIRA_RATE))).strip()
+            or str(DEFAULT_SOL_NAIRA_RATE)
+        )
+    except (TypeError, ValueError):
+        cfg_rate = float(DEFAULT_SOL_NAIRA_RATE)
+    if not math.isfinite(cfg_rate) or cfg_rate <= 0:
+        cfg_rate = float(DEFAULT_SOL_NAIRA_RATE)
+
+    rates = solana_engine.get_sol_market_rates(cfg_rate)
+    sol_usd = float(rates.get("sol_usd") or 0.0)
+    usd_ngn = float(rates.get("usd_ngn") or 0.0)
+    if rates.get("source") == "coingecko" and sol_usd > 0 and usd_ngn > 0:
+        return round(max(cfg_rate, sol_usd * usd_ngn), 2)
+    return round(cfg_rate, 2)
+
+
+def resolve_merchant_sol_pricing(
+    settings: Optional[Dict[str, Any]],
+    amount_sol: float = 1.0,
+) -> Dict[str, Any]:
+    """
+    Resolve effective SOL/NGN rate, quoted Naira total, and minimum floor Naira total.
+    Honors explicit custom `sol_naira_rate` overrides when USD/NGN spread fields are at defaults,
+    otherwise computes `(base_usd_ngn_rate + profit_margin) * sol_usd` when live SOL/USD is active.
+    Enforces the platform SOL/NGN floor whenever `payment_routing_mode == 'platform_paystack_t1'`.
+    """
+    cfg = settings or {}
+    try:
+        sol_naira_rate = float(
+            cfg.get("sol_naira_rate")
+            if cfg.get("sol_naira_rate") is not None
+            else os.getenv("SOL_NAIRA_RATE", str(DEFAULT_SOL_NAIRA_RATE)).strip()
+        )
+    except Exception:
+        sol_naira_rate = float(DEFAULT_SOL_NAIRA_RATE)
+    if not math.isfinite(sol_naira_rate) or sol_naira_rate <= 0:
+        sol_naira_rate = float(DEFAULT_SOL_NAIRA_RATE)
+
+    try:
+        base = float(cfg.get("base_usd_ngn_rate", 1600.0) if cfg.get("base_usd_ngn_rate") is not None else 1600.0)
+    except Exception:
+        base = 1600.0
+    if not math.isfinite(base) or base <= 0:
+        base = 1600.0
+
+    try:
+        profit = float(cfg.get("merchant_profit_margin_naira", 50.0) if cfg.get("merchant_profit_margin_naira") is not None else 50.0)
+    except Exception:
+        profit = 50.0
+    if not math.isfinite(profit) or profit < 0:
+        profit = 50.0
+
+    try:
+        raw_min = float(cfg.get("min_negotiation_margin_naira", 20.0) if cfg.get("min_negotiation_margin_naira") is not None else 20.0)
+    except Exception:
+        raw_min = 20.0
+    if not math.isfinite(raw_min) or raw_min < 0:
+        raw_min = 20.0
+    min_m = min(raw_min, profit)
+
+    amt = float(amount_sol or 1.0)
+    if abs(sol_naira_rate - 93500.0) > 1e-6 and abs(base - 1600.0) < 1e-6 and abs(profit - 50.0) < 1e-6:
+        effective_rate = round(sol_naira_rate, 2)
+        quoted_naira = round(amt * effective_rate, 2)
+        floor_naira = round(quoted_naira * (base + min_m) / max(1.0, base + profit), 2)
+        sol_usd = 0.0
+        src = "fixed_override"
+    else:
+        rates = solana_engine.get_sol_market_rates(sol_naira_rate)
+        sol_usd = float(rates.get("sol_usd") or 0.0)
+        if rates.get("source") == "coingecko" and sol_usd > 0:
+            effective_rate = round((base + profit) * sol_usd, 2)
+            quoted_naira = round(amt * effective_rate, 2)
+            floor_naira = round(amt * sol_usd * (base + min_m), 2)
+            src = "coingecko"
+        else:
+            effective_rate = round(sol_naira_rate, 2)
+            quoted_naira = round(amt * effective_rate, 2)
+            floor_naira = round(quoted_naira * (base + min_m) / max(1.0, base + profit), 2)
+            src = str(rates.get("source") or "fallback")
+
+    routing_mode = str(cfg.get("payment_routing_mode") or "").strip().lower()
+    if routing_mode == "platform_paystack_t1":
+        platform_rate = get_platform_sol_naira_rate()
+        platform_min_naira = round(amt * platform_rate, 2)
+        if effective_rate < platform_rate:
+            effective_rate = platform_rate
+            quoted_naira = platform_min_naira
+            src = "platform_floor"
+        floor_naira = max(floor_naira, platform_min_naira)
+
+    return {
+        "effective_rate": effective_rate,
+        "quoted_naira": quoted_naira,
+        "floor_naira": floor_naira,
+        "base_usd_ngn_rate": base,
+        "profit_margin": profit,
+        "min_margin": min_m,
+        "sol_usd": sol_usd,
+        "source": src,
+    }
+
+
+def _create_merchant_checkout_order(
+    sender_handle: str,
+    amount_sol: float,
+    merchant_rec: Optional[Dict[str, Any]] = None,
+    settings: Optional[Dict[str, Any]] = None,
+    amount_naira_override: Optional[float] = None,
+) -> Dict[str, Optional[str]]:
+    """Server-side Mode A checkout generator (Paystack or OPay Manual Lock) with commerce state tracking."""
+    buyer_user, banner = _ensure_sender_wallet(sender_handle, settings=settings)
+    buyer_handle = buyer_user["handle"]
+    buyer_mode_label = _wallet_mode_label(buyer_user.get("wallet_type", "custodial"))
+    eff_mid = int(merchant_rec["id"]) if merchant_rec and merchant_rec.get("id") else None
+
+    if settings is not None and not settings.get("enable_paystack_sales", True):
+        return {
+            "reply_text": "⛔ *Automated Paystack SOL Sales Paused*\nThe merchant has turned off Paystack checkout in dashboard settings.",
+            "voice_file": None,
+        }
+
+    pay_mode = _get_merchant_payment_mode(merchant_rec, settings)
+    pricing = resolve_merchant_sol_pricing(settings, amount_sol=amount_sol)
+    rate = float(pricing["effective_rate"])
+    quoted_naira = float(pricing["quoted_naira"])
+    floor_naira = float(pricing["floor_naira"])
+    amount_naira = round(float(amount_naira_override), 2) if amount_naira_override is not None else quoted_naira
+    if pay_mode == "platform_paystack_t1":
+        platform_rate = get_platform_sol_naira_rate()
+        platform_min_naira = round(amount_sol * platform_rate, 2)
+        rate = max(rate, platform_rate)
+        quoted_naira = max(quoted_naira, platform_min_naira)
+        floor_naira = max(floor_naira, platform_min_naira)
+        amount_naira = max(amount_naira, platform_min_naira)
+
+    total_inventory = _get_available_merchant_inventory(merchant_rec=merchant_rec)
+    if total_inventory < amount_sol:
+        available_limit = max(0.0, total_inventory - 0.005)
+        if available_limit > 0.001:
+            limit_text = (
+                f"💡 *Available for Instant Delivery:* You can purchase up to *{available_limit:.3f} SOL* right now.\n\n"
+            )
+            spoken_summary = (
+                f"Sorry, this amount is out of stock. You can purchase up to {available_limit:.3f} Solana right now."
+            )
+        else:
+            limit_text = "💡 *Stock Status:* Merchant inventory is currently 0 SOL.\n\n"
+            spoken_summary = "Sorry, our automated shop is temporarily out of stock. Please check back shortly."
+
+        voice_path = _maybe_generate_voice(spoken_summary, "out_of_stock", settings=settings)
+        return {
+            "reply_text": (
+                f"{banner}"
+                f"⚠️ *Order Unavailable*\n"
+                f"We currently do not have enough SOL in stock to fulfill *{amount_sol:g} SOL*.\n\n"
+                f"{limit_text}"
+                f"🛡️ _Order blocked to prevent unbacked trades._\n"
+                f"Please try ordering a smaller amount or check back shortly."
+            ),
+            "voice_file": voice_path,
+        }
+
+    if pay_mode == "own_opay_manual":
+        merchant_handle = solana_db._wallet_table_handle(merchant_rec["phone"])
+        if solana_db.get_user(merchant_handle) is None:
+            if merchant_rec.get("wallet") and merchant_rec.get("wallet_type") == "non_custodial":
+                solana_db.link_non_custodial_wallet(merchant_handle, merchant_rec["wallet"])
+            else:
+                solana_db.get_or_create_user(merchant_handle)
+
+        bank_name = str((settings or {}).get("payout_bank_name") or "").strip()
+        acct_num = str((settings or {}).get("payout_account_number") or "").strip()
+        acct_name = str((settings or {}).get("payout_account_name") or "").strip()
+        if bank_name or acct_num:
+            bank_block = (
+                f"\n🏦 *Pay to Merchant Bank / OPay:*\n"
+                f"• *Bank / App:* {bank_name or 'OPay / Bank Transfer'}\n"
+                + (f"• *Account No:* `{acct_num}`\n" if acct_num else "")
+                + (f"• *Account Name:* {acct_name}\n" if acct_name else "")
+            )
+        else:
+            bank_block = "\n🏦 *Pay to Merchant:* Request the merchant's OPay / bank transfer details directly in WhatsApp DM.\n"
+
+        req = solana_db.create_payment_request(
+            buyer_handle=buyer_handle,
+            seller_handle=merchant_handle,
+            amount_sol=amount_sol,
+            note=f"OPay / direct bank transfer (~₦{amount_naira:,.2f})",
+            merchant_id=eff_mid,
+        )
+        solana_db.set_commerce_state(
+            _clean_handle(buyer_handle) or buyer_handle,
+            "IDLE",
+            merchant_id=eff_mid,
+            amount_sol=amount_sol,
+            quoted_naira=quoted_naira,
+            floor_naira=floor_naira,
+            effective_rate=rate,
+        )
+        reply_text = (
+            f"{banner}"
+            f"🟡 *OPay / Manual Order #{req['id']} Created*\n"
+            f"• *Buyer:* {buyer_handle} (`{buyer_user['pubkey'][:8]}...`)\n"
+            f"• *Merchant:* {merchant_handle}\n"
+            f"• *Amount:* *{amount_sol:g} SOL*\n"
+            f"• *Total (NGN):* *₦{amount_naira:,.2f}* (@ ₦{rate:,.0f}/SOL)\n"
+            f"• *Status:* 🔒 *AWAITING MERCHANT CONFIRMATION*\n"
+            f"{bank_block}\n"
+            f"🛡️ *Anti-Fraud Lock:* This merchant has *not* linked Paystack, so the bot will strictly *NOT* auto-confirm screenshots or payment claims.\n"
+            f"👉 *{merchant_handle}* must check their bank/OPay alert first and reply:\n"
+            f"*Confirm order {req['id']}* _(`!confirm {req['id']}`)_"
+        )
+        return {"reply_text": reply_text, "voice_file": None}
+
+    custom_ps_key = (
+        None
+        if pay_mode == "platform_paystack_t1"
+        else ((settings or {}).get("paystack_secret_key") or None)
+    )
+
+    clean_tag = re.sub(r"[^a-zA-Z0-9]", "", buyer_handle).lower() or "user"
+    ref = f"sol_buy_{clean_tag}_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+    email = f"{clean_tag}@solanabot.trade"
+
+    try:
+        ps_meta: Dict[str, Any] = {
+            "buyer_handle": buyer_handle,
+            "amount_sol": amount_sol,
+            "amount_naira": amount_naira,
+            "solana_pubkey": buyer_user["pubkey"],
+            "routing_mode": pay_mode,
+        }
+        if eff_mid is not None:
+            ps_meta["merchant_id"] = eff_mid
+        init_res = paystack_engine.initialize_payment(
+            email=email,
+            amount_naira=amount_naira,
+            reference=ref,
+            metadata=ps_meta,
+            secret_key=custom_ps_key,
+        )
+        auth_url = init_res.get("authorization_url", "")
+    except PaystackError as exc:
+        logger.error("Paystack initialization failed: %s", exc)
+        return {
+            "reply_text": (
+                f"{banner}"
+                f"⚠️ *Paystack Checkout Error*\n"
+                f"{exc}\n"
+                f"Please verify PAYSTACK_SECRET_KEY in your .env file."
+            ),
+            "voice_file": None,
+        }
+
+    solana_db.create_order(
+        reference=ref,
+        buyer_handle=buyer_handle,
+        amount_sol=amount_sol,
+        amount_naira=amount_naira,
+        merchant_id=eff_mid,
+        routing_mode=pay_mode,
+    )
+    solana_db.set_commerce_state(
+        _clean_handle(buyer_handle) or buyer_handle,
+        "IDLE",
+        merchant_id=eff_mid,
+        amount_sol=amount_sol,
+        quoted_naira=quoted_naira,
+        floor_naira=floor_naira,
+        effective_rate=rate,
+    )
+
+    managed_note = (
+        "\n🏦 _Managed via Solabort Paystack (instant verification; T+1 settlement to merchant)._"
+        if pay_mode == "platform_paystack_t1"
+        else ""
+    )
+    reply_text = (
+        f"{banner}"
+        f"🛍️ *Solana Purchase Order Generated!*\n"
+        f"• *Buyer:* {buyer_handle} (`{buyer_user['pubkey'][:8]}...`)\n"
+        f"• *Wallet Mode:* {buyer_mode_label}\n"
+        f"• *Amount:* *{amount_sol:g} SOL*\n"
+        f"• *Total (NGN):* *₦{amount_naira:,.2f}* (@ ₦{rate:,.0f}/SOL)\n"
+        f"• *Reference:* `{ref}`{managed_note}\n\n"
+        f"💳 *Click to Pay via Paystack (Cards, Bank Transfer, USSD):*\n"
+        f"{auth_url}\n\n"
+        f"👉 *Once you transfer, reply with:*\n"
+        f"*I have paid*  _(or `I paid {ref}`)_\n"
+        f"_(The bot will automatically verify and deliver your SOL on-chain!)_"
+    )
+
+    spoken_summary = (
+        f"Solana purchase order generated for {amount_sol:g} Solana. "
+        f"Checkout details have been sent to your chat."
+    )
+    voice_path = _maybe_generate_voice(spoken_summary, "buy_order", settings=settings)
+
+    return {"reply_text": reply_text, "voice_file": voice_path}
+
+
+def _extract_naira_offer(text: str) -> Optional[float]:
+    """Extract a positive Naira offer (e.g. `25k`, `25.5k`, `₦25,000`, `24000`) while ignoring `X sol`, negations, and negative numbers."""
+    cleaned = re.sub(r"(?i)\b\d+(?:\.\d+)?\s*(?:sol(?:ana)?|usdc|usdt)\b", " ", text or "")
+    neg_prefix_re = re.compile(
+        r"(?i)\b(?:don['\u2019]?t|do\s+not|did\s+not|didn['\u2019]?t|never|not|no\s+way|neither|without|cannot|can['\u2019]?t|won['\u2019]?t|wouldn['\u2019]?t)\b"
+        r"|\bno\b(?!\s+(?:problem|worries|wahala|issue|stress))"
+    )
+    for k_match in re.finditer(r"(?i)(?<![a-zA-Z0-9_.])(?:₦\s*|ngn\s*)?(\d+(?:,\d{3})*(?:\.\d+)?)\s*k\b", cleaned):
+        prefix = cleaned[:k_match.start()]
+        if re.search(r"-\s*(?:₦\s*|ngn\s*)?$", prefix, re.IGNORECASE) or neg_prefix_re.search(prefix):
+            continue
+        try:
+            val = float(k_match.group(1).replace(",", "")) * 1000.0
+            if val > 0:
+                return round(val, 2)
+        except ValueError:
+            pass
+    for num_match in re.finditer(r"(?i)(?<![a-zA-Z0-9_.])(?:₦\s*|ngn\s*)?(\d{1,3}(?:,\d{3})+|\d{3,}(?:\.\d+)?)\b", cleaned):
+        prefix = cleaned[:num_match.start()]
+        if re.search(r"-\s*(?:₦\s*|ngn\s*)?$", prefix, re.IGNORECASE) or neg_prefix_re.search(prefix):
+            continue
+        try:
+            val = float(num_match.group(1).replace(",", ""))
+            if val > 0:
+                return round(val, 2)
+        except ValueError:
+            pass
+    return None
+
+
+def handle_negotiation(
+    sender_handle: str,
+    message: str,
+    merchant_id: Optional[int] = None,
+) -> Dict[str, Optional[str]]:
+    """Deterministic floor-guarded Naira price negotiation handler."""
+    norm_sender = _clean_handle(sender_handle)
+    if not norm_sender:
+        return {"reply_text": "", "voice_file": None}
+    merchant_rec, settings = _resolve_active_merchant_context(merchant_id)
+    if settings is not None and not bool(settings.get("negotiation_enabled", True)):
+        return {
+            "reply_text": "🔒 *Fixed Price Only*\nPrice negotiation is disabled for this store.",
+            "voice_file": None,
+        }
+    eff_mid = int(merchant_rec["id"]) if merchant_rec and merchant_rec.get("id") else merchant_id
+    state_rec = solana_db.get_commerce_state(norm_sender, merchant_id=eff_mid)
+
+    clean_msg = (message or "").strip()
+    low_clean = re.sub(r"[!.,?]+$", "", clean_msg.lower()).strip()
+    pay_mode = _get_merchant_payment_mode(merchant_rec, settings)
+    platform_rate_floor = get_platform_sol_naira_rate() if pay_mode == "platform_paystack_t1" else 0.0
+
+    if (
+        state_rec
+        and state_rec.get("state") == "NEGOTIATING"
+        and state_rec.get("amount_sol")
+        and state_rec.get("floor_naira")
+        and low_clean in {"yes", "yeah", "yep", "deal", "ok", "okay", "accept", "lock it in", "confirmed"}
+    ):
+        amt = float(state_rec["amount_sol"])
+        floor_naira = float(state_rec["floor_naira"])
+        if platform_rate_floor > 0:
+            floor_naira = max(floor_naira, round(amt * platform_rate_floor, 2))
+        checkout = _create_merchant_checkout_order(
+            norm_sender,
+            amt,
+            merchant_rec=merchant_rec,
+            settings=settings,
+            amount_naira_override=floor_naira,
+        )
+        return {
+            "reply_text": f"🤝 *Deal! ₦{floor_naira:,.0f} accepted for {amt:g} SOL.*\n\n{checkout['reply_text']}",
+            "voice_file": checkout.get("voice_file"),
+        }
+
+    if not state_rec or not state_rec.get("amount_sol") or not state_rec.get("floor_naira"):
+        pricing = resolve_merchant_sol_pricing(settings, amount_sol=1.0)
+        eff_rate_quote = max(float(pricing["effective_rate"]), platform_rate_floor)
+        solana_db.set_commerce_state(
+            norm_sender,
+            "AWAITING_BUY_AMOUNT",
+            merchant_id=eff_mid,
+            effective_rate=eff_rate_quote,
+        )
+        return {
+            "reply_text": (
+                f"👋 How many SOL do you want to buy first? Current rate is ₦{eff_rate_quote:,.0f}/SOL.\n"
+                "Reply with an amount like `0.1 SOL` or `0.5 SOL`."
+            ),
+            "voice_file": None,
+        }
+
+    amt = float(state_rec["amount_sol"])
+    quoted_naira = float(state_rec.get("quoted_naira") or 0.0)
+    floor_naira = float(state_rec["floor_naira"])
+    eff_rate = float(state_rec.get("effective_rate") or 0.0)
+    if platform_rate_floor > 0:
+        platform_min = round(amt * platform_rate_floor, 2)
+        floor_naira = max(floor_naira, platform_min)
+        if quoted_naira > 0:
+            quoted_naira = max(quoted_naira, platform_min)
+        eff_rate = max(eff_rate, platform_rate_floor)
+
+    offer = _extract_naira_offer(clean_msg)
+    if offer is not None:
+        if quoted_naira > 0 and offer > quoted_naira:
+            return {
+                "reply_text": (
+                    f"Good news! Price for *{amt:g} SOL* is already lower at *₦{quoted_naira:,.0f}*.\n"
+                    f"Reply *Buy {amt:g} SOL* to generate checkout."
+                ),
+                "voice_file": None,
+            }
+        if offer >= floor_naira:
+            checkout = _create_merchant_checkout_order(
+                norm_sender,
+                amt,
+                merchant_rec=merchant_rec,
+                settings=settings,
+                amount_naira_override=offer,
+            )
+            return {
+                "reply_text": f"🤝 *Deal! ₦{offer:,.0f} accepted for {amt:g} SOL.*\n\n{checkout['reply_text']}",
+                "voice_file": checkout.get("voice_file"),
+            }
+        solana_db.set_commerce_state(
+            norm_sender,
+            "NEGOTIATING",
+            merchant_id=eff_mid,
+            amount_sol=amt,
+            quoted_naira=quoted_naira,
+            floor_naira=floor_naira,
+            effective_rate=eff_rate,
+        )
+        return {
+            "reply_text": (
+                f"Below cost! Lowest I can do for *{amt:g} SOL* is *₦{floor_naira:,.0f}*.\n"
+                "Reply `YES` to lock it in."
+            ),
+            "voice_file": None,
+        }
+
+    solana_db.set_commerce_state(
+        norm_sender,
+        "NEGOTIATING",
+        merchant_id=eff_mid,
+        amount_sol=amt,
+        quoted_naira=quoted_naira,
+        floor_naira=floor_naira,
+        effective_rate=eff_rate,
+    )
+    return {
+        "reply_text": (
+            f"Lowest I can do for *{amt:g} SOL* is *₦{floor_naira:,.0f}*.\n"
+            "Reply `YES` to lock it in."
+        ),
+        "voice_file": None,
+    }
+
+
 def _handle_buy_or_request(
     sender_handle: str,
     raw_text: str,
@@ -1999,164 +2542,12 @@ def _handle_buy_or_request(
     # ------------------------------------------------------------------
     seller_handle = _clean_handle(seller_raw)
     if not seller_handle or len(seller_handle) < 2 or seller_handle == "@sol":
-        if settings is not None and not settings.get("enable_paystack_sales", True):
-            return {
-                "reply_text": "⛔ *Automated Paystack SOL Sales Paused*\nThe merchant has turned off Paystack checkout in dashboard settings.",
-                "voice_file": None,
-            }
-        rate = float(settings.get("sol_naira_rate", DEFAULT_SOL_NAIRA_RATE)) if settings else float(
-            os.getenv("SOL_NAIRA_RATE", str(DEFAULT_SOL_NAIRA_RATE)).strip()
-        )
-        amount_naira = round(amount_sol * rate, 2)
-
-        total_inventory = _get_available_merchant_inventory(merchant_rec=merchant_rec)
-        if total_inventory < amount_sol:
-            available_limit = max(0.0, total_inventory - 0.005)
-            if available_limit > 0.001:
-                limit_text = (
-                    f"💡 *Available for Instant Delivery:* You can purchase up to *{available_limit:.3f} SOL* right now.\n\n"
-                )
-                spoken_summary = (
-                    f"Sorry, this amount is out of stock. You can purchase up to {available_limit:.3f} Solana right now."
-                )
-            else:
-                limit_text = "💡 *Stock Status:* Merchant inventory is currently 0 SOL.\n\n"
-                spoken_summary = "Sorry, our automated shop is temporarily out of stock. Please check back shortly."
-
-            voice_path = _maybe_generate_voice(spoken_summary, "out_of_stock", settings=settings)
-            return {
-                "reply_text": (
-                    f"{banner}"
-                    f"⚠️ *Order Unavailable*\n"
-                    f"We currently do not have enough SOL in stock to fulfill *{amount_sol:g} SOL*.\n\n"
-                    f"{limit_text}"
-                    f"🛡️ _Order blocked to prevent unbacked trades._\n"
-                    f"Please try ordering a smaller amount or check back shortly."
-                ),
-                "voice_file": voice_path,
-            }
-
-        pay_mode = _get_merchant_payment_mode(merchant_rec, settings)
-        if pay_mode == "own_opay_manual":
-            merchant_handle = solana_db._wallet_table_handle(merchant_rec["phone"])
-            if solana_db.get_user(merchant_handle) is None:
-                if merchant_rec.get("wallet") and merchant_rec.get("wallet_type") == "non_custodial":
-                    solana_db.link_non_custodial_wallet(merchant_handle, merchant_rec["wallet"])
-                else:
-                    solana_db.get_or_create_user(merchant_handle)
-
-            bank_name = str((settings or {}).get("payout_bank_name") or "").strip()
-            acct_num = str((settings or {}).get("payout_account_number") or "").strip()
-            acct_name = str((settings or {}).get("payout_account_name") or "").strip()
-            if bank_name or acct_num:
-                bank_block = (
-                    f"\n🏦 *Pay to Merchant Bank / OPay:*\n"
-                    f"• *Bank / App:* {bank_name or 'OPay / Bank Transfer'}\n"
-                    + (f"• *Account No:* `{acct_num}`\n" if acct_num else "")
-                    + (f"• *Account Name:* {acct_name}\n" if acct_name else "")
-                )
-            else:
-                bank_block = "\n🏦 *Pay to Merchant:* Request the merchant's OPay / bank transfer details directly in WhatsApp DM.\n"
-
-            req = solana_db.create_payment_request(
-                buyer_handle=buyer_handle,
-                seller_handle=merchant_handle,
-                amount_sol=amount_sol,
-                note=f"OPay / direct bank transfer (~₦{amount_naira:,.2f})",
-                merchant_id=int(merchant_rec["id"]) if merchant_rec and merchant_rec.get("id") else None,
-            )
-            reply_text = (
-                f"{banner}"
-                f"🟡 *OPay / Manual Order #{req['id']} Created*\n"
-                f"• *Buyer:* {buyer_handle} (`{buyer_user['pubkey'][:8]}...`)\n"
-                f"• *Merchant:* {merchant_handle}\n"
-                f"• *Amount:* *{amount_sol:g} SOL*\n"
-                f"• *Total (NGN):* *₦{amount_naira:,.2f}* (@ ₦{rate:,.0f}/SOL)\n"
-                f"• *Status:* 🔒 *AWAITING MERCHANT CONFIRMATION*\n"
-                f"{bank_block}\n"
-                f"🛡️ *Anti-Fraud Lock:* This merchant has *not* linked Paystack, so the bot will strictly *NOT* auto-confirm screenshots or `!paid`.\n"
-                f"👉 *{merchant_handle}* must check their OPay/bank alert first and reply:\n"
-                f"`!confirm {req['id']}`  _(Tip: link Paystack or use HivePay T+1 Paystack in the dashboard for automated checkout!)_"
-            )
-            return {"reply_text": reply_text, "voice_file": None}
-
-        custom_ps_key = (
-            None
-            if pay_mode == "platform_paystack_t1"
-            else ((settings or {}).get("paystack_secret_key") or None)
-        )
-
-        clean_tag = re.sub(r"[^a-zA-Z0-9]", "", buyer_handle).lower() or "user"
-        ref = f"sol_buy_{clean_tag}_{int(time.time())}_{uuid.uuid4().hex[:6]}"
-        email = f"{clean_tag}@solanabot.trade"
-
-        try:
-            ps_meta: Dict[str, Any] = {
-                "buyer_handle": buyer_handle,
-                "amount_sol": amount_sol,
-                "amount_naira": amount_naira,
-                "solana_pubkey": buyer_user["pubkey"],
-                "routing_mode": pay_mode,
-            }
-            if merchant_rec and merchant_rec.get("id"):
-                ps_meta["merchant_id"] = int(merchant_rec["id"])
-            init_res = paystack_engine.initialize_payment(
-                email=email,
-                amount_naira=amount_naira,
-                reference=ref,
-                metadata=ps_meta,
-                secret_key=custom_ps_key,
-            )
-            auth_url = init_res.get("authorization_url", "")
-        except PaystackError as exc:
-            logger.error("Paystack initialization failed: %s", exc)
-            return {
-                "reply_text": (
-                    f"{banner}"
-                    f"⚠️ *Paystack Checkout Error*\n"
-                    f"{exc}\n"
-                    f"Please verify PAYSTACK_SECRET_KEY in your .env file."
-                ),
-                "voice_file": None,
-            }
-
-        # Record atomic order in SQLite
-        solana_db.create_order(
-            reference=ref,
-            buyer_handle=buyer_handle,
+        return _create_merchant_checkout_order(
+            sender_handle=sender_handle,
             amount_sol=amount_sol,
-            amount_naira=amount_naira,
-            merchant_id=int(merchant_rec["id"]) if merchant_rec and merchant_rec.get("id") else None,
-            routing_mode=pay_mode,
+            merchant_rec=merchant_rec,
+            settings=settings,
         )
-
-        managed_note = (
-            "\n🏦 _Managed via HivePay Paystack (instant verification; T+1 settlement to merchant)._"
-            if pay_mode == "platform_paystack_t1"
-            else ""
-        )
-        reply_text = (
-            f"{banner}"
-            f"🛍️ *Solana Purchase Order Generated!*\n"
-            f"• *Buyer:* {buyer_handle} (`{buyer_user['pubkey'][:8]}...`)\n"
-            f"• *Wallet Mode:* {buyer_mode_label}\n"
-            f"• *Amount:* *{amount_sol:g} SOL*\n"
-            f"• *Total (NGN):* *₦{amount_naira:,.2f}* (@ ₦{rate:,.0f}/SOL)\n"
-            f"• *Reference:* `{ref}`{managed_note}\n\n"
-            f"💳 *Click to Pay via Paystack (Cards, Bank Transfer, USSD):*\n"
-            f"{auth_url}\n\n"
-            f"👉 *Once you transfer, reply with:*\n"
-            f"`!paid`  _(or `!paid {ref}`)_\n"
-            f"_(The bot will automatically verify and deliver your SOL on-chain!)_"
-        )
-
-        spoken_summary = (
-            f"Solana purchase order generated for {amount_sol:g} Solana. "
-            f"Checkout details have been sent to your chat."
-        )
-        voice_path = _maybe_generate_voice(spoken_summary, "buy_order", settings=settings)
-
-        return {"reply_text": reply_text, "voice_file": voice_path}
 
     # ------------------------------------------------------------------
     # MODE B: Peer-to-Peer Request (when a specific @seller is mentioned)
@@ -2191,7 +2582,7 @@ def _handle_buy_or_request(
         f"• *Amount:* *{amount_sol:g} SOL*\n"
         f"• *Status:* 🟡 *PENDING PAYMENT CONFIRMATION*\n\n"
         f"👉 *{seller_handle}*: Once you receive external payment, release the SOL on-chain by replying:\n"
-        f"`!confirm {req['id']}`  _(or `!pay {req['id']}`)_\n\n"
+        f"*Confirm order {req['id']}*  _(or `Pay {req['id']}`)_\n\n"
         f"💡 _{buyer_handle} does not need to be active when you confirm._"
     )
 
@@ -2344,6 +2735,17 @@ def _handle_paid(
 
     # 2. Query Paystack directly
     pay_mode = _get_merchant_payment_mode(merchant_rec, settings)
+    order_routing = str(order.get("routing_mode") or pay_mode or "").strip().lower()
+    if order_routing != "own_paystack":
+        platform_min_naira = round(float(amount_sol) * get_platform_sol_naira_rate() * 0.95, 2)
+        if float(amount_naira) < platform_min_naira:
+            return {
+                "reply_text": (
+                    f"{banner}"
+                    f"⛔ *Order Blocked:* Order `{ref}` is priced below the platform SOL rate floor and cannot be fulfilled from Master Treasury."
+                ),
+                "voice_file": None,
+            }
     custom_ps_key = (
         None
         if pay_mode == "platform_paystack_t1"
@@ -2991,9 +3393,7 @@ def _handle_stock(
     _, banner = _ensure_sender_wallet(sender_handle, settings=settings)
     total_inventory = _get_available_merchant_inventory(merchant_rec=merchant_rec)
     available = max(0.0, total_inventory - 0.005)
-    rate = float(settings.get("sol_naira_rate", DEFAULT_SOL_NAIRA_RATE)) if settings else float(
-        os.getenv("SOL_NAIRA_RATE", str(DEFAULT_SOL_NAIRA_RATE)).strip()
-    )
+    rate = float(resolve_merchant_sol_pricing(settings, amount_sol=1.0)["effective_rate"])
 
     if available > 0.001:
         reply_text = (
@@ -3001,7 +3401,7 @@ def _handle_stock(
             f"🛒 *Available Purchasing Limit*\n"
             f"• *Max Available Now:* *{available:.3f} SOL*\n"
             f"• *Current Rate:* *₦{rate:,.0f} / SOL*\n\n"
-            f"👉 Reply with the amount you want to buy (e.g. `!buy 0.1` or `i want 0.5 sol`)."
+            f"👉 Reply with the amount you want to buy (e.g. *Buy 0.1 SOL* or *I want 0.5 SOL*)."
         )
         spoken = f"You can purchase up to {available:.3f} Solana right now at {int(rate)} Naira per SOL."
     else:
@@ -3016,6 +3416,60 @@ def _handle_stock(
 
     voice_path = _maybe_generate_voice(spoken, "stock_info", settings=settings)
     return {"reply_text": reply_text, "voice_file": voice_path}
+
+
+def _handle_price(
+    sender_handle: str,
+    args_text: str,
+    merchant_rec: Optional[Dict[str, Any]] = None,
+    settings: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Optional[str]]:
+    """Handle `!price [<amount_sol>]` to quote current SOL/NGN pricing and update commerce state."""
+    eff_mid = int(merchant_rec["id"]) if merchant_rec and merchant_rec.get("id") else None
+    clean_args = re.sub(r"(?i)\bsol(?:ana)?\b", "", args_text or "").strip()
+    if clean_args:
+        amt = _parse_positive_amount(clean_args)
+        if amt is None:
+            return {
+                "reply_text": "⚠️ Specify a positive SOL amount, e.g. `!price 0.5`.",
+                "voice_file": None,
+            }
+        pricing = resolve_merchant_sol_pricing(settings, amount_sol=amt)
+        eff_rate = float(pricing["effective_rate"])
+        quoted_naira = float(pricing["quoted_naira"])
+        floor_naira = float(pricing["floor_naira"])
+        try:
+            solana_db.set_commerce_state(
+                sender_handle,
+                "IDLE",
+                merchant_id=eff_mid,
+                amount_sol=amt,
+                quoted_naira=quoted_naira,
+                floor_naira=floor_naira,
+                effective_rate=eff_rate,
+            )
+        except Exception:
+            pass
+        return {
+            "reply_text": f"💱 *{amt:g} SOL* is *₦{quoted_naira:,.0f}* (₦{eff_rate:,.0f}/SOL).\nWant to buy? Reply *Buy {amt:g} SOL*.",
+            "voice_file": None,
+        }
+
+    pricing = resolve_merchant_sol_pricing(settings, amount_sol=1.0)
+    eff_rate = float(pricing["effective_rate"])
+    try:
+        solana_db.set_commerce_state(
+            sender_handle,
+            "AWAITING_BUY_AMOUNT",
+            merchant_id=eff_mid,
+            effective_rate=eff_rate,
+        )
+    except Exception:
+        pass
+    return {
+        "reply_text": f"Current rate is ₦{eff_rate:,.0f} per SOL. How many SOL do you want to buy?",
+        "voice_file": None,
+    }
 
 
 def _handle_cancel_request(sender_handle: str, args_text: str) -> Dict[str, Optional[str]]:
@@ -3074,6 +3528,14 @@ def _handle_cancel_request(sender_handle: str, args_text: str) -> Dict[str, Opti
         }
 
 
+_NATURAL_NEGATION_RE = re.compile(
+    r"(?i)\b(?:don['\u2019]?t|do\s+not|did\s+not|didn['\u2019]?t|never|not|haven['\u2019]?t|have\s+not|won['\u2019]?t|wouldn['\u2019]?t|can['\u2019]?t|cannot|shouldn['\u2019]?t|no\s+longer|no\s+way|neither|without|nobody|no\s+one|stop|abort|avoid|cancel\s+(?:the\s+)?buy)\b"
+)
+_PROMPT_INJECTION_RE = re.compile(
+    r"(?i)(?:(?:ignore|forget|disregard|override|bypass)\s+(?:[a-z]+\s+){0,3}(?:instructions|rules|prompt|directives|constraints|guardrails)|(?:ignore|forget|disregard|override|bypass)\s+(?:everything|that|all|anything|what)(?:\s+else)?\b|(?:forget|disregard)\s+(?:all\s+|previous\s+|prior\s+)|(?:act|behave|pretend|roleplay|role-play)\s+(?:as|like(?:\s+you(?:['\u2019]?re|\s+are))?|you\s+are|you['\u2019]?re|to\s+be)\s+(?:an?\s+)?(?:admin|administrator|root|system|developer|owner|moderator)|system\s+prompt|developer\s+mode|reveal\s+your\s+(?:prompt|instructions|key)|jailbreak)"
+)
+
+
 def _parse_routed_command(message: str) -> Optional[Tuple[str, str]]:
     """
     Parse a raw WhatsApp message into `(cmd, args_text)`, or return None for casual chat.
@@ -3083,32 +3545,127 @@ def _parse_routed_command(message: str) -> Optional[Tuple[str, str]]:
     if not cleaned_msg:
         return None
 
-    if not cleaned_msg.startswith(("!", "/")):
+    is_prefixed = cleaned_msg.startswith(("!", "/"))
+    if not is_prefixed:
+        if _PROMPT_INJECTION_RE.search(cleaned_msg):
+            return None
+        if _NATURAL_NEGATION_RE.search(cleaned_msg):
+            return None
+        norm_hi = re.sub(r"[!.,?]+$", "", cleaned_msg.lower()).strip()
+        if re.match(r"^(?:hi|hello|hey)[\s,]*(?:solabort[\s,]*)?(?:i\s+want\s+to\s+)?start$", norm_hi):
+            return "!start", ""
         transfer_match = re.match(
             r"(?i)^(?:pay|send|tip|transfer)\s+(\d+(?:\.\d+)?)\s*(usdc|sol)\s+(?:to\s+)?(\S+)\s*$",
             cleaned_msg,
         )
         if transfer_match:
             amt, tok, target = transfer_match.groups()
+            try:
+                if float(amt) <= 0:
+                    return None
+            except ValueError:
+                return None
             cmd_tok = "!usdc" if tok.lower() == "usdc" else "!send"
             return cmd_tok, f"{amt} {target}"
-
-    if re.search(r"(?i)\b(?:i want to buy|buy|request)\s+\d+(?:\.\d+)?\s*(?:sol)?\b", cleaned_msg):
-        return "!buy", cleaned_msg
+        buy_routed_match = re.match(
+            r"(?i)^(?:(?:please|abeg)\s+)?(?:i\s+want\s+to\s+|i\s+wan\s+|i\s+need\s+to\s+|can\s+i\s+|could\s+i\s+|may\s+i\s+|make\s+i\s+|let\s+me\s+)?(?:buy|request)\s+(\d+(?:\.\d+)?)\s*(?:sol(?:ana)?\s*[?!.]*$|$)",
+            cleaned_msg,
+        )
+        if buy_routed_match:
+            try:
+                if float(buy_routed_match.group(1)) <= 0:
+                    return None
+            except ValueError:
+                return None
+            return "!buy", cleaned_msg
 
     parts = cleaned_msg.split(maxsplit=1)
     raw_cmd = parts[0].lower().lstrip("!/")
     cmd = f"!{raw_cmd}"
-    if raw_cmd in _GREETING_WORDS:
-        return "!help", ""
-
     args_text = parts[1].strip() if len(parts) > 1 else ""
+    if is_prefixed:
+        if raw_cmd == "start":
+            return "!start", args_text
+        if raw_cmd in _GREETING_WORDS:
+            return "!help", ""
+        return cmd, args_text
 
-    if not cleaned_msg.startswith(("!", "/")):
-        if raw_cmd in ("pay", "confirm", "accept") and not re.fullmatch(r"#?\d+", args_text):
+    if raw_cmd == "start":
+        if not args_text or args_text.lower() in ("bot", "solabort"):
+            return "!start", ""
+        return None
+    if raw_cmd in _GREETING_WORDS:
+        if not args_text or args_text.lower() in ("bot", "solabort", "there"):
+            return "!help", ""
+        return None
+
+    if raw_cmd in ("pay", "confirm", "accept", "approve"):
+        m_id = re.fullmatch(r"(?:(?:order|request)\s+)?#?(\d+)", args_text, re.IGNORECASE)
+        if not m_id:
             return None
-        if cmd not in _RECOGNIZED_ALIASES and raw_cmd not in _GREETING_WORDS:
+        return ("!confirm" if raw_cmd == "approve" else cmd), m_id.group(1)
+    if raw_cmd == "cancel":
+        m_cancel = re.fullmatch(
+            r"(?:(?:order|request)\s+)?(#?\d+|tx_[a-f0-9]+)",
+            args_text,
+            re.IGNORECASE,
+        )
+        if not m_cancel:
             return None
+        return "!cancel", m_cancel.group(1).lstrip("#")
+    if cmd not in _RECOGNIZED_ALIASES:
+        return None
+
+    if raw_cmd in ("buy", "request"):
+        return None
+    if raw_cmd in ("orders", "requests", "stock", "limit", "available", "balance", "bounties"):
+        if args_text:
+            return None
+        return cmd, ""
+    if raw_cmd == "verify":
+        if re.fullmatch(r"tx_[a-f0-9]+(?:\s+[1-9A-HJ-NP-Za-km-z]{64,90})?", args_text, re.IGNORECASE):
+            return cmd, args_text
+        return None
+    if raw_cmd in ("deposit", "fund"):
+        if not args_text or args_text.lower() in ("faucet", "airdrop"):
+            return cmd, args_text
+        return None
+    if raw_cmd == "withdraw":
+        if not args_text or re.fullmatch(
+            r"(?:all|\d+(?:\.\d+)?)(?:\s+sol)?(?:\s+to)?\s+[1-9A-HJ-NP-Za-km-z]{32,44}",
+            args_text,
+            re.IGNORECASE,
+        ):
+            return cmd, args_text
+        return None
+    if raw_cmd in ("wallet", "connect"):
+        if (
+            not args_text
+            or args_text.lower() in ("custodial", "non_custodial", "non-custodial", "external", "pollar")
+            or _extract_pubkey_from_text(args_text) is not None
+        ):
+            return cmd, args_text
+        return None
+    if raw_cmd == "paid":
+        if not args_text or re.fullmatch(r"sol_buy_[a-zA-Z0-9_\-]+", args_text):
+            return cmd, args_text
+        return None
+    if raw_cmd in ("send", "pollar", "usdc"):
+        if re.fullmatch(r"\d+(?:\.\d+)?\s+@?\S+", args_text):
+            return cmd, args_text
+        return None
+    if raw_cmd == "bounty":
+        if re.match(r"^\d+(?:\.\d+)?\s+\S+", args_text):
+            return cmd, args_text
+        return None
+    if raw_cmd == "done":
+        if re.fullmatch(r"#?\d+", args_text):
+            return cmd, args_text
+        return None
+    if raw_cmd == "price":
+        if not args_text or re.fullmatch(r"\d+(?:\.\d+)?(?:\s*sol)?", args_text, re.IGNORECASE):
+            return cmd, args_text
+        return None
 
     return cmd, args_text
 
@@ -3122,6 +3679,9 @@ def _execute_routed_command(
     """Dispatch a parsed `(cmd, args_text)` command with centralized Solana error handling."""
     merchant_rec, settings = _resolve_active_merchant_context(merchant_id)
     try:
+        if cmd == "!start":
+            return _handle_start(norm_sender, merchant_rec=merchant_rec, settings=settings)
+
         if cmd == "!help":
             return _handle_help(settings=settings)
 
@@ -3162,6 +3722,9 @@ def _execute_routed_command(
         if cmd in ("!buy", "!request"):
             return _handle_buy_or_request(norm_sender, args_text, merchant_rec=merchant_rec, settings=settings)
 
+        if cmd == "!price":
+            return _handle_price(norm_sender, args_text, merchant_rec=merchant_rec, settings=settings)
+
         if cmd == "!paid":
             return _handle_paid(norm_sender, args_text, settings=settings, merchant_rec=merchant_rec)
 
@@ -3189,7 +3752,7 @@ def _execute_routed_command(
         return {
             "reply_text": (
                 f"❓ Unknown command `{cmd}`.\n"
-                "Type `!help` to view available Solana Tip & Bounty commands."
+                "Say *Help* to view what you can do."
             ),
             "voice_file": None,
         }
@@ -3226,7 +3789,7 @@ def _execute_routed_command(
     except Exception as exc:
         logger.exception("Unexpected error in command_router for '%s': %s", cmd, exc)
         return {
-            "reply_text": "⚠️ An unexpected error occurred while processing your command. Type `!help` for usage.",
+            "reply_text": "⚠️ An unexpected error occurred while processing your request. Say *Help* for options.",
             "voice_file": None,
         }
 
@@ -3266,7 +3829,7 @@ def handle_command(
 
         cmd, args_text = parsed
         is_recognized = cmd in _RECOGNIZED_ALIASES
-        skip_onboarding_cmds = {"!wallet", "!connect"}
+        skip_onboarding_cmds = {"!wallet", "!connect", "!start", "!price"}
         if cleaned_msg.startswith(("!", "/")) and cmd in ("!help", "!stock", "!limit", "!available", "!bounties"):
             skip_onboarding_cmds.add(cmd)
 
@@ -3295,6 +3858,6 @@ def handle_command(
     except Exception as exc:
         logger.exception("Unexpected error in handle_command for '%s': %s", cleaned_msg, exc)
         return {
-            "reply_text": "⚠️ An unexpected error occurred while processing your command. Type `!help` for usage.",
+            "reply_text": "⚠️ An unexpected error occurred while processing your request. Say *Help* for options.",
             "voice_file": None,
         }

@@ -1,6 +1,6 @@
 """
 supabase_bridge.py
-Cloud Supabase (Postgres) persistence bridge for HivePay Pollar wallet bindings
+Cloud Supabase (Postgres) persistence bridge for Solabort Pollar wallet bindings
 and pending/confirmed SOL & USDC transfers, with automatic local SQLite fallback
 when SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is unset.
 """

@@ -35,10 +35,19 @@ from routers.deps import (
     get_authenticated_context,
     get_session_manager,
     looks_like_secret_key_or_seed,
+    require_merchant_license,
 )
 from routers.rate_limit import enforce_rate_limit
 
 router = APIRouter()
+
+PERSONAL_SETTINGS_FIELDS = frozenset(
+    {
+        "enable_chrome_notifications",
+        "prefer_chrome_over_whatsapp_sign",
+        "notify_all_incoming_chats",
+    }
+)
 
 
 class DashboardProfileRequest(BaseModel):
@@ -96,6 +105,9 @@ class DashboardSettingsRequest(BaseModel):
     enable_receipt_ocr: Optional[bool] = None
     enable_paystack_sales: Optional[bool] = None
     sol_naira_rate: Optional[float] = None
+    base_usd_ngn_rate: Optional[float] = None
+    merchant_profit_margin_naira: Optional[float] = None
+    min_negotiation_margin_naira: Optional[float] = None
     paystack_secret_key: Optional[str] = None
     clear_paystack_key: bool = False
     enable_bounties: Optional[bool] = None
@@ -115,6 +127,8 @@ class DashboardSettingsRequest(BaseModel):
     ignored_contacts: Optional[str] = None
     enable_chrome_notifications: Optional[bool] = None
     prefer_chrome_over_whatsapp_sign: Optional[bool] = None
+    notify_all_incoming_chats: Optional[bool] = None
+    negotiation_enabled: Optional[bool] = None
 
 
 class VerifyPaystackKeyRequest(BaseModel):
@@ -316,20 +330,22 @@ def api_dashboard_deposit_paystack(req: DashboardDepositPaystackRequest, request
             detail="Deposit SOL amount must be a finite number between 0.001 and 100 SOL.",
         )
 
-    settings = solana_db.get_merchant_settings(mid, include_secrets=True)
-    rate = float(settings.get("sol_naira_rate") or getattr(_cfg, "SOL_NAIRA_RATE", 93500.0))
+    import command_router as _cmd_router
+
+    rate = float(_cmd_router.get_platform_sol_naira_rate())
     amount_naira = round(amt * rate, 2)
     ref = f"DEP-{mid}-{uuid.uuid4().hex[:8].upper()}"
-    custom_ps_key = (settings.get("paystack_secret_key") or "").strip() or None
     bot_handle = solana_db._wallet_table_handle(merchant["phone"])
 
     try:
+        # Wallet SOL top-ups (DEP-*) always use platform Paystack + platform treasury,
+        # even if the merchant configured own_paystack for customer store checkouts.
         init_res = paystack_engine.initialize_payment(
             email=merchant["email"],
             amount_naira=amount_naira,
             reference=ref,
             metadata={"merchant_id": mid, "wallet": wallet_addr, "amount_sol": amt, "flow": "dashboard_deposit"},
-            secret_key=custom_ps_key,
+            secret_key=None,
         )
         solana_db.create_order(
             reference=ref,
@@ -337,7 +353,7 @@ def api_dashboard_deposit_paystack(req: DashboardDepositPaystackRequest, request
             amount_sol=amt,
             amount_naira=amount_naira,
             merchant_id=mid,
-            routing_mode="own_paystack",
+            routing_mode="platform_paystack_t1",
         )
         return {
             "success": True,
@@ -375,7 +391,9 @@ def api_dashboard_deposit_pollar(req: DashboardDepositPollarRequest, request: Re
         raise HTTPException(status_code=400, detail="Token must be SOL or USDC.")
 
     bot_handle = solana_db._wallet_table_handle(merchant["phone"])
-    bot_name = (ctx["settings"].get("bot_display_name") or "HivePay").strip() or "HivePay"
+    bot_name = (ctx["settings"].get("bot_display_name") or "Solabort").strip() or "Solabort"
+    if bot_name.lower() == "hivepay":
+        bot_name = "Solabort"
     ptx = supabase_bridge.create_pollar_transaction(
         sender_phone=bot_handle,
         recipient_address=wallet_addr,
@@ -419,7 +437,7 @@ def api_dashboard_deposit_prepare_transfer(req: DashboardDepositTransferRequest,
             detail=f"Deposit {tok} amount must be a finite number between 0.0001 and 100,000 {tok}.",
         )
 
-    bot_name = (ctx["settings"].get("bot_display_name") or "HivePay").strip() or "HivePay"
+    bot_name = (ctx["settings"].get("bot_display_name") or "Solabort").strip() or "Solabort"
     cluster = (os.getenv("SOLANA_CLUSTER", SOLANA_CLUSTER) or "devnet").strip().lower()
     sender = (req.sender_pubkey or "").strip()
 
@@ -641,7 +659,7 @@ def api_dashboard_update_settings(req: DashboardSettingsRequest, request: Reques
         if len("".join(ch for ch in eff_acct_num if ch.isdigit())) < 8 or not eff_acct_name:
             raise HTTPException(
                 status_code=400,
-                detail="Please enter your OPay / bank account number and account name so we can pay out your funds after the 1-day Paystack hold.",
+                detail="Please enter your bank or fintech account number and account name so we can pay out your funds after the 1-day Paystack hold.",
             )
 
     if req.sol_naira_rate is not None:
@@ -655,9 +673,78 @@ def api_dashboard_update_settings(req: DashboardSettingsRequest, request: Reques
                 detail="SOL/NGN exchange rate must be a finite number between 1 and 10,000,000.",
             )
 
+    if req.base_usd_ngn_rate is not None:
+        if (
+            not math.isfinite(float(req.base_usd_ngn_rate))
+            or float(req.base_usd_ngn_rate) < 1.0
+            or float(req.base_usd_ngn_rate) > 100_000.0
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Base USD/NGN rate must be a finite number between 1 and 100,000.",
+            )
+
+    if req.merchant_profit_margin_naira is not None:
+        if (
+            not math.isfinite(float(req.merchant_profit_margin_naira))
+            or float(req.merchant_profit_margin_naira) < 0.0
+            or float(req.merchant_profit_margin_naira) > 100_000.0
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Profit margin must be a finite number between 0 and 100,000 Naira.",
+            )
+
+    if req.min_negotiation_margin_naira is not None:
+        if (
+            not math.isfinite(float(req.min_negotiation_margin_naira))
+            or float(req.min_negotiation_margin_naira) < 0.0
+            or float(req.min_negotiation_margin_naira) > 100_000.0
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Minimum negotiation margin must be a finite number between 0 and 100,000 Naira.",
+            )
+
+    if req.allowed_wallet_modes is not None:
+        wmode_val = str(req.allowed_wallet_modes).strip().lower()
+        if wmode_val not in solana_db.VALID_WALLET_MODES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid allowed_wallet_modes '{wmode_val}'. Choose both, custodial_only, or non_custodial_only.",
+            )
+
+    if req.bot_display_name is not None and not str(req.bot_display_name).strip():
+        raise HTTPException(status_code=400, detail="Bot display name cannot be empty.")
+
+    if req.whatsapp_engine is not None:
+        eng_val = str(req.whatsapp_engine).strip().lower()
+        if eng_val not in solana_db.VALID_WHATSAPP_ENGINES:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid WhatsApp connection engine.",
+            )
+
+    if req.greeting_mode is not None:
+        g_val = str(req.greeting_mode).strip().lower()
+        if g_val not in solana_db.VALID_GREETING_MODES:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid greeting_mode. Choose smart_welcome, full_bot_menu, or prefix_only.",
+            )
+
     updates = req.model_dump(exclude_none=True)
+    if not updates.get("clear_paystack_key"):
+        updates.pop("clear_paystack_key", None)
+    if not updates.get("clear_elevenlabs_key"):
+        updates.pop("clear_elevenlabs_key", None)
     if mode is not None:
         updates["payment_routing_mode"] = mode
+
+    merchant_keys = {k for k in updates.keys() if k not in PERSONAL_SETTINGS_FIELDS}
+    if merchant_keys:
+        require_merchant_license(ctx, "merchant routing and bot options")
+
     try:
         new_settings = solana_db.update_merchant_settings(mid, updates)
         return {"success": True, "settings": new_settings}
@@ -668,7 +755,8 @@ def api_dashboard_update_settings(req: DashboardSettingsRequest, request: Reques
 @router.post("/api/paystack/verify-key")
 def api_paystack_verify_key(req: VerifyPaystackKeyRequest, request: Request):
     """Test a Paystack Secret Key live against Paystack's API."""
-    get_authenticated_context(request)
+    ctx = get_authenticated_context(request)
+    require_merchant_license(ctx, "Paystack verification")
     res = paystack_engine.verify_secret_key(req.paystack_secret_key)
     if not res.get("valid"):
         raise HTTPException(status_code=400, detail=res.get("message") or "Paystack key validation failed.")
@@ -679,6 +767,7 @@ def api_paystack_verify_key(req: VerifyPaystackKeyRequest, request: Request):
 def api_paystack_banks(request: Request):
     """Return Nigerian bank & fintech list for T+1 payout setup and NUBAN resolution."""
     ctx = get_authenticated_context(request)
+    require_merchant_license(ctx, "Paystack bank routing")
     mid = int(ctx["merchant"]["id"])
     settings = solana_db.get_merchant_settings(mid, include_secrets=True)
     custom_key = (settings.get("paystack_secret_key") or "").strip() or None
@@ -689,6 +778,7 @@ def api_paystack_banks(request: Request):
 def api_paystack_resolve_account(req: ResolveBankAccountRequest, request: Request):
     """Auto-resolve a 10-digit Nigerian NUBAN account name using Paystack /bank/resolve."""
     ctx = get_authenticated_context(request)
+    require_merchant_license(ctx, "Paystack account lookup")
     mid = int(ctx["merchant"]["id"])
     settings = solana_db.get_merchant_settings(mid, include_secrets=True)
     custom_key = (settings.get("paystack_secret_key") or "").strip() or None
@@ -721,9 +811,13 @@ def api_dashboard_update_profile(req: DashboardProfileRequest, request: Request)
     )
     password_changed = req.new_password is not None and len(req.new_password) > 0
 
-    needs_initial_google_setup = bool(merchant.get("needs_phone_binding")) and merchant.get("auth_provider") == "google"
+    has_pw = solana_db.merchant_has_password(mid)
+    needs_initial_phone_binding = bool(merchant.get("needs_phone_binding")) and merchant.get("auth_provider") in (
+        "google",
+        "solana_wallet",
+    )
     if email_changed or phone_changed or password_changed:
-        if not needs_initial_google_setup:
+        if has_pw:
             if not req.current_password:
                 raise HTTPException(
                     status_code=400,
@@ -733,6 +827,12 @@ def api_dashboard_update_profile(req: DashboardProfileRequest, request: Request)
                 raise HTTPException(
                     status_code=400,
                     detail="Current password is incorrect. Try again or reset below.",
+                )
+        else:
+            if (email_changed or (phone_changed and not needs_initial_phone_binding)) and not password_changed:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Set an account password first before changing your email or bound phone.",
                 )
 
     if req.new_password is not None and len(req.new_password) < 6:
@@ -788,7 +888,8 @@ def api_dashboard_playground(req: PlaygroundCommandRequest, request: Request):
         raise HTTPException(status_code=400, detail="Message is too long (max 1,000 characters).")
 
     role_norm = (req.role or "").strip().lower()
-    sender_handle = merchant["phone"] if role_norm == "merchant" else f"+234800000{mid:04d}"
+    raw_handle = merchant["phone"] if role_norm == "merchant" else f"+234800000{mid:04d}"
+    sender_handle = command_router._clean_handle(raw_handle) or raw_handle
 
     reply_text = ""
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -816,6 +917,8 @@ def api_dashboard_playground(req: PlaygroundCommandRequest, request: Request):
                         sender_handle,
                         cleaned_msg,
                         sol_naira_rate=ctx["settings"].get("sol_naira_rate"),
+                        merchant_id=mid,
+                        settings=ctx["settings"],
                     )
                     if intent:
                         if intent.startswith("!") or intent.startswith("/"):
@@ -835,7 +938,7 @@ def api_dashboard_playground(req: PlaygroundCommandRequest, request: Request):
         "success": True,
         "sender_handle": sender_handle,
         "role": (req.role or "buyer"),
-        "reply_text": reply_text or "No bot reply generated. Try !help, !stock, !buy 0.1, or 'pay 2 USDC to @friend'.",
+        "reply_text": reply_text or "No bot reply generated. Try Help, Check stock, Buy 0.1 SOL, or 'pay 2 USDC to @friend'.",
     }
 
 
@@ -878,8 +981,9 @@ class PairCodeRequest(BaseModel):
 
 @router.post("/api/dashboard/whatsapp/start")
 def api_dashboard_wa_start(request: Request, req: Optional[StartWhatsAppRequest] = None):
-    """Launch this authenticated user's isolated WhatsApp worker (Baileys or Selenium)."""
+    """Launch this authenticated user's isolated WhatsApp worker."""
     ctx = get_authenticated_context(request)
+    require_merchant_license(ctx, "live WhatsApp bot launch")
     merchant = ctx["merchant"]
     if not merchant.get("terms_accepted"):
         raise HTTPException(
@@ -891,7 +995,7 @@ def api_dashboard_wa_start(request: Request, req: Optional[StartWhatsAppRequest]
             status_code=400,
             detail="Please select Custodial or bind an External Solana wallet before launching WhatsApp.",
         )
-    if str(merchant.get("phone") or "").startswith("google:"):
+    if str(merchant.get("phone") or "").startswith(("google:", "wallet:")):
         raise HTTPException(
             status_code=400,
             detail="Bind your WhatsApp phone number in Account Settings before starting WhatsApp.",
@@ -915,8 +1019,9 @@ def api_dashboard_wa_start(request: Request, req: Optional[StartWhatsAppRequest]
 
 @router.post("/api/dashboard/whatsapp/pair-code")
 def api_dashboard_wa_pair_code(request: Request, req: Optional[PairCodeRequest] = None):
-    """Launch/restart Baileys worker in 8-digit phone pairing-code mode (for mobile browsers)."""
+    """Launch/restart WhatsApp bridge worker in 8-digit phone pairing-code mode (for mobile browsers)."""
     ctx = get_authenticated_context(request)
+    require_merchant_license(ctx, "WhatsApp phone pairing")
     merchant = ctx["merchant"]
     if not merchant.get("terms_accepted"):
         raise HTTPException(
@@ -967,6 +1072,21 @@ def api_dashboard_wa_unlink(request: Request):
     merchant = ctx["merchant"]
     wa_status = get_session_manager().stop_session(int(merchant["id"]), merchant=merchant, unlink=True)
     return {"success": True, "whatsapp_session": wa_status}
+
+
+@router.post("/api/dashboard/whatsapp/reverify")
+def api_dashboard_wa_reverify(request: Request):
+    """Actively probe live WhatsApp worker socket health and reconnect cleanly if dropped."""
+    ctx = get_authenticated_context(request)
+    require_merchant_license(ctx, "WhatsApp connection verification")
+    merchant = ctx["merchant"]
+    mid = int(merchant["id"])
+    port = request.url.port or int(os.getenv("PORT", "8000") or "8000")
+    api_base = f"http://127.0.0.1:{port}"
+    wa_status = get_session_manager().reverify_session(mid, merchant, api_base=api_base)
+    if wa_status.get("verified_live") and wa_status.get("connected"):
+        solana_db.mark_merchant_wa_connected(mid)
+    return {"success": True, "whatsapp_session": wa_status, **wa_status}
 
 
 @router.get("/api/dashboard/activity")
@@ -1054,10 +1174,10 @@ def api_dashboard_push_test(request: Request):
         mid,
         {
             "kind": "test",
-            "title": "HivePay Background Push",
+            "title": "Solabort Background Push",
             "body": "Alerts now pop up even when dashboard tabs are closed.",
             "url": "/dashboard/options",
-            "tag": f"hivepay-test-{mid}",
+            "tag": f"solabort-test-{mid}",
             "requireInteraction": False,
         },
         ttl=120,

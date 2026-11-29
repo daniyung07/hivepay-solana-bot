@@ -1,4 +1,4 @@
-/* HivePay Service Worker — True Background Chrome Web Push */
+/* Solabort Service Worker - True Background Chrome Web Push */
 
 self.addEventListener('install', (event) => {
     self.skipWaiting();
@@ -18,12 +18,12 @@ self.addEventListener('push', (event) => {
         }
     }
 
-    const title = String(payload.title || 'HivePay Alert');
+    const title = String(payload.title || 'Solabort Alert');
     const body = String(payload.body || 'Tap to view activity or approve transaction.');
     const targetUrl = String(payload.url || '/dashboard/transfers');
     const kind = String(payload.kind || 'alert');
     const txId = String(payload.tx_id || '');
-    const tag = String(payload.tag || (txId ? `hivepay-sign-${txId}` : 'hivepay-alert'));
+    const tag = String(payload.tag || (txId ? `solabort-sign-${txId}` : 'solabort-alert'));
     const requireInteraction = payload.requireInteraction !== undefined
         ? Boolean(payload.requireInteraction)
         : kind === 'pending_signature';

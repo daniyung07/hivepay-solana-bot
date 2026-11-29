@@ -8,12 +8,16 @@ export interface RuntimeEnv {
 
 declare global {
   interface Window {
+    __SOLABORT_ENV__?: RuntimeEnv;
     __HIVEPAY_ENV__?: RuntimeEnv;
   }
 }
 
 function pickEnv(key: keyof RuntimeEnv, fallback = ''): string {
-  const winVal = typeof window !== 'undefined' ? window.__HIVEPAY_ENV__?.[key] : '';
+  const winVal =
+    typeof window !== 'undefined'
+      ? window.__SOLABORT_ENV__?.[key] || window.__HIVEPAY_ENV__?.[key]
+      : '';
   if (typeof winVal === 'string' && winVal.trim()) {
     return winVal.trim();
   }

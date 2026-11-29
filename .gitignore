@@ -26,3 +26,11 @@ qr_cache/
 whatsapp_qr.png
 whatsapp_session_state.json
 session_state.json
+.vercel_empty/
+.pytest_cache/
+baileys_sessions/
+baileys_sessions_*/
+wa_session_*/
+sessions_*/
+.agents/
+ui_preview_data/

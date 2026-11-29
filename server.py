@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 import html
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -46,6 +47,7 @@ from routers.auth_router import (
     RegisterMerchantRequest,
     SendPhoneOtpRequest,
     VerifyPhoneOtpRequest,
+    _get_request_origin,
     api_auth_me as _base_api_auth_me,
     api_register_merchant,
     api_send_phone_otp,
@@ -61,15 +63,17 @@ from routers.baileys_router import router as baileys_router
 from routers.deps import (
     SESSION_COOKIE_NAME,
     extract_auth_token as _extract_auth_token,
+    get_admin_emails as _get_admin_emails,
     get_authenticated_context as _get_authenticated_context,
     is_local_loopback_request as _is_local_loopback_request,
     is_platform_admin as _is_platform_admin,
     looks_like_secret_key_or_seed as _looks_like_secret_key_or_seed,
+    require_merchant_license as _require_merchant_license,
     set_auth_cookie as _set_auth_cookie,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-logger = logging.getLogger("HivePayServer")
+logger = logging.getLogger("SolabortServer")
 
 session_manager = WhatsAppSessionManager()
 
@@ -91,7 +95,7 @@ async def lifespan(_app: FastAPI):
         session_manager.shutdown_all()
 
 
-app = FastAPI(title="HivePay Solana Bot Manager", version="2.4.0", lifespan=lifespan)
+app = FastAPI(title="Solabort Solana Bot Manager", version="2.4.0", lifespan=lifespan)
 
 _RATE_LIMITED_AUTH_PATHS = {
     "/api/auth/signup": "signup",
@@ -168,6 +172,7 @@ class UpdateProfileRequest(BaseModel):
     name: Optional[str] = None
     wallet: Optional[str] = None
     password: Optional[str] = None
+    current_password: Optional[str] = None
 
 
 class CreateCustodialWalletRequest(BaseModel):
@@ -186,9 +191,9 @@ class BuyTokenRequest(BaseModel):
 
 
 class RedeemTokenRequest(BaseModel):
-    phone: str
+    phone: Optional[str] = None
     token_code: str
-    solana_wallet: str
+    solana_wallet: Optional[str] = None
     email: Optional[str] = None
     wallet_type: str = "non_custodial"
 
@@ -282,7 +287,7 @@ def _render_sign_not_found_html(tx_id: str) -> str:
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Transaction Not Found — HivePay</title>
+    <title>Transaction Not Found - Solabort</title>
     <link rel="stylesheet" href="/static/tailwind.min.css?v=4.5">
     <link rel="stylesheet" href="/static/portal.css?v=4.5">
 </head>
@@ -291,7 +296,7 @@ def _render_sign_not_found_html(tx_id: str) -> str:
         <h1 class="text-lg font-bold hp-text">Signing Link Not Found</h1>
         <p class="text-xs hp-text-muted">No active signing request exists for <code class="mono hp-danger-text">{safe_id}</code>.</p>
         <a href="/" class="btn-snap hp-btn-secondary inline-flex px-4 py-2 text-xs">
-            &larr; Back to HivePay Portal
+            &larr; Back to Solabort Portal
         </a>
     </div>
 </body>
@@ -362,13 +367,9 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sign Solana Transaction {e_tx_id} — HivePay</title>
-    <link rel="stylesheet" href="/static/tailwind.min.css?v=3.7">
+    <title>Sign Solana Transaction {e_tx_id} - Solabort</title>
+    <link rel="stylesheet" href="/static/tailwind.min.css?v=4.5">
     <script src="https://unpkg.com/@solana/web3.js@1.95.8/lib/index.iife.min.js"></script>
-    <style>
-        body {{ font-family: 'Plus Jakarta Sans', system-ui, sans-serif; background-color: #020617; color: #F8FAFC; }}
-        .mono {{ font-family: 'JetBrains Mono', ui-monospace, monospace; }}
-    </style>
 </head>
 <body class="min-h-screen bg-[#020617] text-slate-100 flex flex-col items-center p-4 md:p-8">
     <div class="w-full max-w-2xl space-y-5">
@@ -377,7 +378,7 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
             <div class="flex items-center gap-3">
                 <div class="w-10 h-10 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center text-lg">✍️</div>
                 <div>
-                    <h1 class="text-lg font-bold text-white tracking-tight">HivePay Self-Custody Signer</h1>
+                    <h1 class="text-lg font-bold text-white tracking-tight">Solabort Self-Custody Signer</h1>
                     <p class="text-[11px] uppercase tracking-widest text-slate-400 font-semibold">Non-Custodial Transaction Approval</p>
                 </div>
             </div>
@@ -405,11 +406,11 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div class="bg-slate-950/70 border border-slate-800/80 rounded-xl p-3">
                     <span class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">From ({e_sender_handle})</span>
-                    <div class="text-xs mono text-slate-200 break-all mt-1">{e_sender_pubkey}</div>
+                    <div class="text-xs font-mono text-slate-200 break-all mt-1">{e_sender_pubkey}</div>
                 </div>
                 <div class="bg-slate-950/70 border border-slate-800/80 rounded-xl p-3">
                     <span class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">To ({e_recipient_handle})</span>
-                    <div class="text-xs mono text-emerald-300 break-all mt-1">{e_recipient_pubkey}</div>
+                    <div class="text-xs font-mono text-emerald-300 break-all mt-1">{e_recipient_pubkey}</div>
                 </div>
                 {memo_block}
             </div>
@@ -445,14 +446,14 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
                         </button>
                     </div>
                     <textarea id="unsigned-payload" readonly rows="4"
-                        class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-[11px] mono text-slate-300 focus:outline-none">{e_unsigned_b64}</textarea>
+                        class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-[11px] font-mono text-slate-300 focus:outline-none">{e_unsigned_b64}</textarea>
                 </div>
 
                 <form onsubmit="submitManualSignature(event)" class="space-y-2 pt-2 border-t border-slate-800">
                     <label for="manual-tx-sig" class="block text-xs font-semibold text-slate-300">Manual TX Signature Verification:</label>
                     <input id="manual-tx-sig" type="text" placeholder="Paste confirmed Solana TX signature..."
                         value="{e_confirmed_sig}"
-                        class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs mono text-white focus:outline-none focus:border-emerald-500">
+                        class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-emerald-500">
                     <button id="btn-manual-confirm" type="submit"
                         class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition">
                         ✓ Verify Signature On-Chain
@@ -462,7 +463,7 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
         </section>
 
         <div class="text-center pt-2">
-            <a href="/" class="text-xs text-slate-500 hover:text-slate-300">← Return to HivePay Onboarding Portal</a>
+            <a href="/" class="text-xs text-slate-500 hover:text-slate-300">← Return to Solabort Onboarding Portal</a>
         </div>
     </div>
 
@@ -584,7 +585,7 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
                 }}
 
                 btn.textContent = 'Confirming On-Chain...';
-                showFeedback(`Broadcasted signature <span class="mono">${{txSig}}</span>. Confirming on Solana...`, false);
+                showFeedback(`Broadcasted signature ${{txSig}}. Confirming on Solana...`, false);
                 await new Promise(r => setTimeout(r, 1500));
                 await confirmSignatureWithBackend(txSig);
             }} catch (err) {{
@@ -623,12 +624,11 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
 # 1. HEALTH, STATIC ASSETS, RUNTIME INFO & WHATSAPP CLOUD ENDPOINTS
 # -----------------------------------------------------------------------------
 FAVICON_SVG = (
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
-    '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
-    '<stop offset="0%" stop-color="#10b981"/><stop offset="100%" stop-color="#06b6d4"/>'
-    '</linearGradient></defs>'
-    '<rect width="64" height="64" rx="16" fill="#0f172a"/>'
-    '<path d="M18 22h28l-4 7H14l4-7zm4 10h28l-4 7H18l4-7zm-4 10h28l-4 7H14l4-7z" fill="url(#g)"/>'
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">'
+    '<rect width="64" height="64" rx="16" fill="#047857"/>'
+    '<path d="M44 19.5H27.5C22.8 19.5 19 23.3 19 28C19 32.7 22.8 36.5 27.5 36.5H36.5C38.9 36.5 40.8 38.4 40.8 40.8C40.8 43.2 38.9 45.1 36.5 45.1H20" '
+    'stroke="#ffffff" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round"/>'
+    '<circle cx="44" cy="19.5" r="3.2" fill="#a7f3d0"/>'
     '</svg>'
 )
 
@@ -670,14 +670,31 @@ def serve_static_asset(asset_name: str):
 
 @app.get("/api/public/runtime-info")
 def api_public_runtime_info():
-    """Return active Solana cluster flags for public UI badges."""
+    """Return active Solana cluster flags and live bot WhatsApp contact digits for public UI."""
     import config as _cfg
 
     cluster = (os.getenv("SOLANA_CLUSTER", SOLANA_CLUSTER) or "devnet").strip().lower()
+    bot_digits = ""
+    try:
+        online_sessions = solana_db.list_whatsapp_sessions(status_filter="ONLINE")
+        for s in online_sessions:
+            cand = re.sub(r"\D", "", str(s.get("connected_phone") or s.get("bot_phone") or ""))
+            if len(cand) >= 7:
+                bot_digits = cand
+                break
+    except Exception:
+        bot_digits = ""
+
+    if not bot_digits:
+        env_num = re.sub(r"\D", "", str(os.getenv("BOT_WHATSAPP_NUMBER", "") or ""))
+        bot_digits = env_num if len(env_num) >= 7 else "2349134105732"
+
     return {
         "solana_cluster": cluster,
         "is_devnet": cluster != "mainnet-beta",
         "usdc_mint": getattr(_cfg, "SOLANA_USDC_MINT", "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"),
+        "whatsapp_number": bot_digits,
+        "bot_phone": f"+{bot_digits}",
     }
 
 
@@ -709,6 +726,7 @@ def api_paystack_resolve_account_get(
 ):
     """GET query-param variant of Paystack NUBAN account resolution."""
     ctx = _get_authenticated_context(request)
+    _require_merchant_license(ctx, "Paystack account lookup")
     mid = int(ctx["merchant"]["id"])
     settings = solana_db.get_merchant_settings(mid, include_secrets=True)
     custom_key = (settings.get("paystack_secret_key") or "").strip() or None
@@ -748,7 +766,13 @@ async def paystack_webhook(request: Request):
     order = solana_db.get_order_by_reference(reference) if reference else None
 
     verified = paystack_engine.verify_webhook_signature(raw_body, signature)
-    if not verified and order and order.get("merchant_id") is not None:
+    if (
+        not verified
+        and order
+        and str(order.get("routing_mode") or "").strip().lower() == "own_paystack"
+        and not str(reference).startswith("DEP-")
+        and order.get("merchant_id") is not None
+    ):
         m_settings = solana_db.get_merchant_settings(int(order["merchant_id"]), include_secrets=True)
         custom_secret = (m_settings.get("paystack_secret_key") or "").strip()
         if custom_secret:
@@ -764,16 +788,78 @@ async def paystack_webhook(request: Request):
         return {"status": "ignored", "verified": True, "event": event}
 
     # Check payment-gated license tokens first
+    def _parse_webhook_amount_kobo(raw_amt: Any) -> float:
+        if raw_amt is None or isinstance(raw_amt, bool):
+            raise HTTPException(status_code=400, detail="Missing or invalid Paystack webhook amount.")
+        try:
+            amt_val = float(raw_amt)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Invalid Paystack webhook amount.")
+        if not math.isfinite(amt_val) or amt_val <= 0:
+            raise HTTPException(status_code=400, detail="Invalid Paystack webhook amount.")
+        return amt_val
+
     lic_tok = solana_db.get_license_token(reference)
     if lic_tok is not None and not order:
         lic_prices = {7: 5000.0, 30: 15000.0}
         expected_lic = lic_prices.get(int(lic_tok.get("plan_days") or 30), 15000.0)
-        amount_kobo = data.get("amount")
-        if isinstance(amount_kobo, (int, float)):
-            if (float(amount_kobo) / 100.0) < (expected_lic - 0.5):
-                raise HTTPException(status_code=400, detail="Underpaid Paystack license amount.")
-        solana_db.mark_license_token_paid(reference)
-        return {"status": "ok", "verified": True, "reference": reference, "license_ready": True}
+        amount_kobo = _parse_webhook_amount_kobo(data.get("amount"))
+        if (amount_kobo / 100.0) < (expected_lic - 0.5):
+            raise HTTPException(status_code=400, detail="Underpaid Paystack license amount.")
+        lic_tok = solana_db.mark_license_token_paid(reference) or lic_tok
+        auto_redeemed = False
+        if lic_tok.get("status") == "UNUSED":
+            meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+            cust = data.get("customer") if isinstance(data.get("customer"), dict) else {}
+            buyer_phone = str(meta.get("buyer_phone") or lic_tok.get("issued_for_phone") or "").strip()
+            buyer_email = str(
+                meta.get("buyer_email")
+                or cust.get("email")
+                or lic_tok.get("issued_for_email")
+                or ""
+            ).strip().lower()
+            buyer_acc = None
+            if meta.get("merchant_id") is not None:
+                try:
+                    buyer_acc = solana_db.get_merchant_by_id(int(meta["merchant_id"]))
+                except Exception:
+                    buyer_acc = None
+            if not buyer_acc and buyer_phone:
+                buyer_acc = solana_db.get_merchant_account(buyer_phone)
+            if not buyer_acc and buyer_email:
+                buyer_acc = solana_db.get_merchant_account(buyer_email)
+            buyer_m = (buyer_acc or {}).get("merchant") or {}
+            buyer_wallet = (buyer_m.get("wallet") or "").strip()
+            if buyer_m and buyer_wallet and solana_engine.is_valid_pubkey(buyer_wallet):
+                try:
+                    wtype = (buyer_m.get("wallet_type") or "non_custodial").strip().lower()
+                    if wtype not in ("custodial", "non_custodial"):
+                        wtype = "non_custodial"
+                    solana_db.redeem_license_token(
+                        token_code=lic_tok["token_code"],
+                        phone_handle=buyer_m["phone"],
+                        pasted_wallet_pubkey=buyer_wallet,
+                        merchant_email=(buyer_m.get("email") or "").strip().lower() or None,
+                        wallet_type=wtype,
+                    )
+                    if wtype == "non_custodial":
+                        existing_user = solana_db.get_user(buyer_m["phone"])
+                        if (
+                            existing_user is None
+                            or existing_user.get("wallet_type") != "non_custodial"
+                            or existing_user.get("pubkey") != buyer_wallet
+                        ):
+                            solana_db.link_non_custodial_wallet(buyer_m["phone"], buyer_wallet)
+                    auto_redeemed = True
+                except Exception as exc:
+                    logger.warning("Webhook license auto-redeem skipped for %s: %s", reference, exc)
+        return {
+            "status": "ok",
+            "verified": True,
+            "reference": reference,
+            "license_ready": True,
+            "auto_redeemed": auto_redeemed,
+        }
 
     if not order:
         return {"status": "received", "verified": True, "reference": reference, "fulfilled": False}
@@ -786,14 +872,32 @@ async def paystack_webhook(request: Request):
             "order_status": order.get("status"),
         }
 
-    amount_kobo = data.get("amount")
-    if isinstance(amount_kobo, (int, float)):
-        paid_naira = float(amount_kobo) / 100.0
-        if paid_naira < (float(order["amount_naira"]) - 0.5):
-            raise HTTPException(status_code=400, detail="Underpaid Paystack webhook amount.")
+    amount_kobo = _parse_webhook_amount_kobo(data.get("amount"))
+    paid_naira = amount_kobo / 100.0
+    if paid_naira < (float(order["amount_naira"]) - 0.5):
+        raise HTTPException(status_code=400, detail="Underpaid Paystack webhook amount.")
+
+    order_routing = str(order.get("routing_mode") or "").strip().lower()
+    if order_routing != "own_paystack":
+        platform_min_naira = round(
+            float(order["amount_sol"]) * command_router.get_platform_sol_naira_rate() * 0.95,
+            2,
+        )
+        if paid_naira < platform_min_naira:
+            raise HTTPException(
+                status_code=400,
+                detail="Paid Naira amount is below platform SOL cost floor.",
+            )
 
     buyer_user = solana_db.get_user(order["buyer_handle"])
-    if not buyer_user or not buyer_user.get("pubkey"):
+    recipient_pubkey = (buyer_user or {}).get("pubkey") or ""
+    if not recipient_pubkey and str(reference).startswith("DEP-") and order.get("merchant_id"):
+        m_acc = solana_db.get_merchant_by_id(int(order["merchant_id"]))
+        m_rec = (m_acc or {}).get("merchant") or {}
+        m_wallet = (m_rec.get("wallet") or "").strip()
+        if m_wallet and solana_engine.is_valid_pubkey(m_wallet):
+            recipient_pubkey = m_wallet
+    if not recipient_pubkey:
         return {
             "status": "received",
             "verified": True,
@@ -834,7 +938,7 @@ async def paystack_webhook(request: Request):
             }
         tx_res = solana_engine.send_sol(
             sender_keypair=fulfill_kp,
-            recipient_pubkey_str=buyer_user["pubkey"],
+            recipient_pubkey_str=recipient_pubkey,
             amount_sol=amt_sol,
         )
         solana_db.mark_order_completed(reference, tx_res["signature"])
@@ -1007,7 +1111,7 @@ def admin_whatsapp_qr_page(key: str = ""):
     page = (
         "<!doctype html><html><head><meta charset='utf-8'>"
         "<meta http-equiv='refresh' content='5'>"
-        "<title>HivePay WhatsApp QR</title></head>"
+        "<title>Solabort WhatsApp QR</title></head>"
         "<body style='font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#f8fafc;"
         "display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;text-align:center;'>"
         f"<div style='background:#1e293b;padding:32px;border-radius:16px;max-width:440px;'>{body}</div>"
@@ -1058,9 +1162,22 @@ def api_update_profile(req: UpdateProfileRequest, request: Request):
     }
     if ident and ident not in allowed_idents and not _phones_match(ident, merchant.get("phone")):
         raise HTTPException(status_code=403, detail="Cannot modify another merchant's profile.")
+    mid = int(merchant["id"])
+    if req.password is not None:
+        if solana_db.merchant_has_password(mid):
+            if not req.current_password:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Enter your current password to change your password.",
+                )
+            if not solana_db.verify_merchant_password(mid, req.current_password):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Current password is incorrect.",
+                )
     try:
         updated = solana_db.update_merchant_profile_by_id(
-            merchant_id=int(merchant["id"]),
+            merchant_id=mid,
             name=req.name,
             password=req.password,
         )
@@ -1134,16 +1251,26 @@ def api_check_subscription(req: VerifySubscriptionRequest, request: Request):
     if (not sub or not sub.get("is_valid")) and req.email:
         sub = solana_db.get_subscription_by_email(req.email)
 
-    has_sub = bool(sub and sub.get("is_valid"))
+    target_email = (req.email or "").strip().lower()
+    is_target_admin = bool(target_email and target_email in _get_admin_emails())
+    has_sub = bool((sub and sub.get("is_valid")) or is_target_admin)
     tok = _extract_auth_token(request)
     ctx = solana_db.get_merchant_by_session_token(tok) if tok else None
     if ctx:
         m = ctx["merchant"]
         same_phone = bool(req.phone and _phones_match(req.phone, m.get("phone")))
         same_email = bool(req.email and req.email.strip().lower() == (m.get("email") or "").lower())
-        if same_phone or same_email or _is_platform_admin(m):
-            return {"has_active_subscription": has_sub, "subscription": sub}
-    return {"has_active_subscription": has_sub}
+        caller_admin = _is_platform_admin(m)
+        if caller_admin and not req.phone and not req.email:
+            has_sub = True
+            is_target_admin = True
+        if same_phone or same_email or caller_admin:
+            return {
+                "has_active_subscription": has_sub,
+                "is_permanent": is_target_admin or (caller_admin and not req.email and not req.phone),
+                "subscription": sub,
+            }
+    return {"has_active_subscription": has_sub, "is_permanent": is_target_admin}
 
 
 @app.post("/api/token/buy")
@@ -1160,7 +1287,7 @@ def api_buy_token(req: BuyTokenRequest, request: Request):
     clean_phone = re.sub(r"[^0-9]", "", merchant["phone"]) or "merchant"
     token_candidate = f"SOLBOT-{req.plan_days}D-{uuid.uuid4().hex[:6].upper()}"
     ref = f"token_{clean_phone}_{int(time.time())}_{uuid.uuid4().hex[:4]}"
-    buyer_email = (merchant.get("email") or f"{clean_phone}@hivepay.trade").strip().lower()
+    buyer_email = (merchant.get("email") or f"{clean_phone}@solabort.trade").strip().lower()
 
     solana_db.create_license_token(
         token_code=token_candidate,
@@ -1170,10 +1297,12 @@ def api_buy_token(req: BuyTokenRequest, request: Request):
     )
 
     try:
+        callback_url = f"{_get_request_origin(request)}/dashboard/license?license_ref={ref}"
         init_res = paystack_engine.initialize_payment(
             email=buyer_email,
             amount_naira=amount_naira,
             reference=ref,
+            callback_url=callback_url,
             metadata={
                 "buyer_phone": merchant["phone"],
                 "buyer_email": buyer_email,
@@ -1199,7 +1328,8 @@ def api_redeem_token(req: RedeemTokenRequest, request: Request):
     """Burn payment-verified single-use token and bind subscription to the authenticated merchant."""
     ctx = _get_authenticated_context(request)
     merchant = ctx["merchant"]
-    if not req.token_code or not req.solana_wallet:
+    cleaned_wallet = (req.solana_wallet or merchant.get("wallet") or "").strip()
+    if not req.token_code or not cleaned_wallet:
         raise HTTPException(
             status_code=400,
             detail="Token code (or paid reference) and Solana wallet address are required.",
@@ -1208,7 +1338,6 @@ def api_redeem_token(req: RedeemTokenRequest, request: Request):
     if req.phone and not _phones_match(req.phone, merchant["phone"]):
         raise HTTPException(status_code=403, detail="Cannot redeem a license token onto another merchant's phone.")
 
-    cleaned_wallet = req.solana_wallet.strip()
     if not solana_engine.is_valid_pubkey(cleaned_wallet):
         raise HTTPException(
             status_code=400,
@@ -1370,7 +1499,7 @@ def pollar_env_config_js():
         "VITE_BOT_API_URL": "",
     }
     return Response(
-        content=f"window.__HIVEPAY_ENV__ = {json.dumps(payload)};",
+        content=f"window.__SOLABORT_ENV__ = window.__HIVEPAY_ENV__ = {json.dumps(payload)};",
         media_type="application/javascript",
         headers={"Cache-Control": "no-store"},
     )
@@ -1408,13 +1537,13 @@ def _serve_pollar_spa_html(fallback_title: str) -> HTMLResponse:
 @app.get("/connect", response_class=HTMLResponse)
 def pollar_connect_page():
     """Serve the Pollar wallet connection page directly on the FastAPI host."""
-    return _serve_pollar_spa_html("HivePay Pollar Connect")
+    return _serve_pollar_spa_html("Solabort Pollar Connect")
 
 
 @app.get("/pay/{tx_id}", response_class=HTMLResponse)
 def pollar_pay_page(tx_id: str):
     """Serve the Pollar gasless checkout page directly on the FastAPI host."""
-    return _serve_pollar_spa_html(f"HivePay Pollar Checkout {tx_id}")
+    return _serve_pollar_spa_html(f"Solabort Pollar Checkout {tx_id}")
 
 
 # -----------------------------------------------------------------------------

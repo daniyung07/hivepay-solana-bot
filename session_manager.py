@@ -1,13 +1,12 @@
 """
 session_manager.py
-Unified dual-engine per-user WhatsApp worker supervisor for HivePay Dashboard.
-Supports per-merchant selection between:
-  1. `baileys`  (default): Node.js @whiskeysockets/baileys protocol worker (~3s QR, 8-digit code, low RAM)
-  2. `selenium`: Isolated headless Chrome WebDriver running main.py
+Per-user WhatsApp worker supervisor for Solabort Dashboard.
+Manages isolated Solabort Cloud Bridge workers and legacy headless browser workers.
 """
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import hashlib
 import json
 import logging
@@ -21,6 +20,8 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional
+
+import httpx
 
 try:
     import psutil
@@ -38,7 +39,7 @@ VALID_ENGINES = ("baileys", "selenium")
 
 
 def get_internal_secret() -> str:
-    """Return shared loopback secret authenticating internal Baileys worker HTTP calls."""
+    """Return shared loopback secret authenticating internal WhatsApp bridge worker HTTP calls."""
     env_sec = os.getenv("BAILEYS_INTERNAL_SECRET", "").strip()
     return env_sec or _DEFAULT_INTERNAL_SECRET
 
@@ -175,7 +176,7 @@ def _kill_process_tree(
 
 
 class WhatsAppSessionManager:
-    """Thread-safe lifecycle supervisor for per-merchant WhatsApp workers (Baileys + Selenium)."""
+    """Thread-safe lifecycle supervisor for per-merchant WhatsApp workers."""
 
     def __init__(self, sessions_root: Optional[Path] = None):
         self.sessions_root = Path(sessions_root or SESSIONS_DIR).resolve()
@@ -183,9 +184,10 @@ class WhatsAppSessionManager:
         self._lock = threading.RLock()
         self._procs: Dict[int, subprocess.Popen] = {}
         self._proc_engines: Dict[int, str] = {}
+        self._reverify_until: Dict[int, float] = {}
 
     def get_session_paths(self, merchant_id: int) -> Dict[str, Path]:
-        """Return isolated directory, Chrome profile, Baileys auth dir, state JSON, and QR PNG paths."""
+        """Return isolated directory, browser profile, auth dir, state JSON, and QR PNG paths."""
         mid = int(merchant_id)
         base = self.sessions_root / f"merchant_{mid}"
         profile_dir = base / "chrome_profile"
@@ -257,8 +259,9 @@ class WhatsAppSessionManager:
         engine: Optional[str] = None,
         api_base: Optional[str] = None,
         pair_phone: Optional[str] = None,
+        initial_status: str = "STARTING",
     ) -> Dict[str, Any]:
-        """Spawn an isolated WhatsApp worker (Baileys or Selenium) for the authenticated merchant."""
+        """Spawn an isolated WhatsApp worker for the authenticated merchant."""
         mid = int(merchant["id"])
         paths = self.get_session_paths(mid)
         paths["base_dir"].mkdir(parents=True, exist_ok=True)
@@ -274,7 +277,7 @@ class WhatsAppSessionManager:
 
         raw_engine = (engine or "").strip().lower()
         if raw_engine and raw_engine not in VALID_ENGINES:
-            raise ValueError("Invalid WhatsApp engine. Choose 'baileys' or 'selenium'.")
+            raise ValueError("Invalid WhatsApp connection engine.")
 
         chosen_engine = "baileys" if clean_pair_phone else (raw_engine or saved_engine or "baileys")
         selenium_enabled = (
@@ -360,14 +363,14 @@ class WhatsAppSessionManager:
                 if clean_pair_phone:
                     cmd.extend(["--pair-phone", clean_pair_phone])
 
-                logger.info("Starting isolated Baileys worker for merchant #%d (%s)", mid, merchant["email"])
+                logger.info("Starting isolated Solabort Cloud Bridge worker for merchant #%d (%s)", mid, merchant["email"])
                 proc = subprocess.Popen(cmd, cwd=str(BASE_DIR), env=env, stdin=subprocess.DEVNULL)
                 use_headless = True
                 active_dir_str = str(paths["auth_dir"])
                 start_msg = (
-                    "Connecting to WhatsApp via Baileys and requesting 8-digit pairing code..."
+                    "Connecting via Solabort Cloud Bridge and requesting 8-digit pairing code..."
                     if clean_pair_phone
-                    else "Connecting to WhatsApp via Baileys (instant QR)..."
+                    else "Connecting via Solabort Cloud Bridge (instant QR)..."
                 )
             else:
                 effective_profile = _resolve_chrome_profile_dir(paths["profile_dir"])
@@ -410,18 +413,27 @@ class WhatsAppSessionManager:
                     "--qr-file",
                     str(paths["qr_file"]),
                 ]
-                logger.info("Starting isolated Selenium Chrome worker for merchant #%d (%s)", mid, merchant["email"])
+                logger.info("Starting isolated browser worker for merchant #%d (%s)", mid, merchant["email"])
                 proc = subprocess.Popen(cmd, cwd=str(BASE_DIR), env=env, stdin=subprocess.DEVNULL)
                 active_dir_str = str(paths["profile_dir"])
-                start_msg = "Launching isolated Chrome instance and waiting for WhatsApp QR..."
+                start_msg = "Launching isolated WhatsApp session and waiting for QR..."
 
             self._procs[mid] = proc
             self._proc_engines[mid] = chosen_engine
+            init_st = str(initial_status or "STARTING").strip().upper()
+            if init_st not in ("STARTING", "RECONNECTING"):
+                init_st = "STARTING"
+            if init_st == "RECONNECTING":
+                self._reverify_until[mid] = time.monotonic() + 5.0
+                init_msg = "RECONNECTING - Re-establishing WhatsApp protocol socket..."
+            else:
+                self._reverify_until.pop(mid, None)
+                init_msg = start_msg
 
             self._write_initial_state(
                 paths["state_file"],
-                status="STARTING",
-                message=start_msg,
+                status=init_st,
+                message=init_msg,
                 pid=proc.pid,
                 headless=use_headless,
                 engine=chosen_engine,
@@ -437,7 +449,7 @@ class WhatsAppSessionManager:
                 bound_email=merchant["email"],
                 bound_wallet=merchant.get("wallet") or "",
                 wallet_type=merchant.get("wallet_type") or "non_custodial",
-                status="STARTING",
+                status=init_st,
                 pid=proc.pid,
                 last_error=None,
             )
@@ -459,6 +471,7 @@ class WhatsAppSessionManager:
             db_row = solana_db.get_whatsapp_session(mid)
             proc = self._procs.pop(mid, None)
             prev_eng = self._proc_engines.pop(mid, None)
+            self._reverify_until.pop(mid, None)
             target_pid = proc.pid if proc is not None else ((state or {}).get("pid") or (db_row or {}).get("pid"))
             effective_profile = _resolve_chrome_profile_dir(paths["profile_dir"])
 
@@ -502,12 +515,12 @@ class WhatsAppSessionManager:
                 pref_eng = "baileys"
 
             phone = (merchant or {}).get("phone") or (db_row or {}).get("bound_phone") or "unknown"
-            email = (merchant or {}).get("email") or (db_row or {}).get("bound_email") or "unknown@hivepay.trade"
+            email = (merchant or {}).get("email") or (db_row or {}).get("bound_email") or "unknown@solabort.trade"
             wallet = (merchant or {}).get("wallet") or (db_row or {}).get("bound_wallet") or ""
             wtype = (merchant or {}).get("wallet_type") or (db_row or {}).get("wallet_type") or "non_custodial"
             new_status = "DISCONNECTED" if unlink else "STOPPED"
             msg = (
-                "WhatsApp session unlinked. Choose an engine and click Launch to pair again."
+                "WhatsApp session unlinked. Click Launch to pair again."
                 if unlink
                 else "WhatsApp worker is stopped. Click Launch to resume or scan QR."
             )
@@ -532,6 +545,7 @@ class WhatsAppSessionManager:
                 status=new_status,
                 pid=None,
                 last_error=None,
+                connected_phone="" if unlink else None,
             )
 
         return self.get_status(mid, merchant=merchant)
@@ -580,7 +594,38 @@ class WhatsAppSessionManager:
             active_engine = "baileys"
 
         status = (state or {}).get("status") or (db_row or {}).get("status") or "STOPPED"
-        connected = bool((state or {}).get("connected", False)) and running
+        raw_connected = bool((state or {}).get("connected", False))
+
+        if not running:
+            connected = False
+            self._reverify_until.pop(mid, None)
+            if status in ("ONLINE", "NEEDS_QR", "STARTING", "RECONNECTING"):
+                status = "STOPPED"
+            qr_available = False
+            qr_data = ""
+            pairing_code = ""
+        elif active_engine == "baileys":
+            if state is None:
+                connected = False
+                if status == "ONLINE":
+                    status = "STARTING"
+            else:
+                ws_open = state.get("ws_open")
+                hb_fresh = self._is_heartbeat_fresh(state, max_age_s=45.0)
+                if status == "ONLINE" and (not raw_connected or ws_open is False or not hb_fresh):
+                    connected = False
+                    status = "RECONNECTING"
+                else:
+                    connected = raw_connected and (ws_open is not False) and hb_fresh
+                    if connected:
+                        status = "ONLINE"
+                    elif status == "ONLINE":
+                        status = "RECONNECTING"
+        else:
+            connected = raw_connected
+            if connected:
+                status = "ONLINE"
+
         qr_available = bool(running and not connected and (qr_file_exists or bool(qr_data)))
         qr_mtime = 0
         if qr_file_exists and running and not connected:
@@ -589,41 +634,54 @@ class WhatsAppSessionManager:
             except Exception:
                 qr_mtime = 0
 
-        if not running and status in ("ONLINE", "NEEDS_QR", "STARTING"):
-            status = "STOPPED"
-            connected = False
-            qr_available = False
-            qr_data = ""
-            pairing_code = ""
-        elif connected:
-            qr_data = ""
-            pairing_code = ""
-
         if connected:
+            qr_data = ""
+            pairing_code = ""
             status = "ONLINE"
-        elif running and (qr_available or pairing_code):
+            self._reverify_until.pop(mid, None)
+        elif running and status not in ("RECONNECTING",) and (qr_available or pairing_code):
             status = "NEEDS_QR"
+            self._reverify_until.pop(mid, None)
+        elif running and status == "STARTING" and time.monotonic() < self._reverify_until.get(mid, 0.0):
+            status = "RECONNECTING"
 
         message = str((state or {}).get("message") or "").strip()
-        if not message or (not running and status == "STOPPED" and "active" in message.lower()):
+        if status == "RECONNECTING" and (not message or "actively listening" in message.lower() or "initializing" in message.lower() or "connecting to whatsapp" in message.lower()):
+            message = "RECONNECTING - Re-establishing WhatsApp protocol socket..."
+        elif not message or (not running and status == "STOPPED" and "active" in message.lower()):
             if connected:
-                message = f"WhatsApp Web is authenticated ({active_engine.title()}) and bound to your account."
+                message = "Online - WhatsApp Live and bound to your account."
             elif status == "NEEDS_QR" and pairing_code:
                 message = f"Scan QR or enter pairing code {pairing_code} in WhatsApp Linked Devices."
             elif status == "NEEDS_QR" and qr_available:
                 message = "Scan the QR code below with WhatsApp Linked Devices to bind your number."
+            elif status == "RECONNECTING":
+                message = "RECONNECTING - Re-establishing WhatsApp protocol socket..."
             elif status == "STARTING":
                 message = "Launching isolated worker and loading WhatsApp pairing..."
             elif status == "DISCONNECTED":
-                message = "WhatsApp session unlinked. Choose Baileys or Selenium and launch anytime."
+                message = "WhatsApp session unlinked. Click Launch anytime to pair again."
             else:
                 message = "Your WhatsApp worker is stopped. Click Launch to start."
 
+        conn_phone = (
+            ""
+            if status == "DISCONNECTED"
+            else str(
+                (state or {}).get("connected_phone")
+                or (state or {}).get("bot_phone")
+                or (db_row or {}).get("connected_phone")
+                or ""
+            ).strip()
+        )
         return {
             "merchant_id": mid,
             "session_key": (db_row or {}).get("session_key") or f"merchant_{mid}",
             "engine": active_engine,
             "connected": connected,
+            "verified_live": bool(connected),
+            "ws_open": (state or {}).get("ws_open"),
+            "heartbeat_at": (state or {}).get("heartbeat_at") or (state or {}).get("updated_at"),
             "running": running,
             "status": status,
             "pid": active_pid,
@@ -634,11 +692,164 @@ class WhatsAppSessionManager:
             "headless": True if active_engine == "baileys" else bool((state or {}).get("headless", HEADLESS_MODE)),
             "message": message,
             "bound_phone": (merchant or {}).get("phone") or (db_row or {}).get("bound_phone") or "",
+            "connected_phone": conn_phone,
+            "bot_phone": conn_phone,
             "bound_email": (merchant or {}).get("email") or (db_row or {}).get("bound_email") or "",
             "bound_wallet": (merchant or {}).get("wallet") or (db_row or {}).get("bound_wallet") or "",
             "wallet_type": (merchant or {}).get("wallet_type") or (db_row or {}).get("wallet_type") or "non_custodial",
             "connected_at": (db_row or {}).get("connected_at"),
             "updated_at": (state or {}).get("updated_at") or (db_row or {}).get("updated_at"),
+        }
+
+    @staticmethod
+    def _is_heartbeat_fresh(state: Optional[Dict[str, Any]], max_age_s: float = 45.0) -> bool:
+        """Return True if state contains a recent ISO heartbeat_at or updated_at timestamp."""
+        if not isinstance(state, dict):
+            return False
+        raw_ts = str(state.get("heartbeat_at") or state.get("updated_at") or "").strip()
+        if not raw_ts:
+            return False
+        try:
+            iso = raw_ts[:-1] + "+00:00" if raw_ts.endswith("Z") else raw_ts
+            dt = datetime.fromisoformat(iso)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            age = (datetime.now(timezone.utc) - dt).total_seconds()
+            return -5.0 <= age <= max_age_s
+        except Exception:
+            return False
+
+    def reverify_session(
+        self,
+        merchant_id: int,
+        merchant: Dict[str, Any],
+        api_base: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Actively probe the WhatsApp bridge worker socket health and reconnect cleanly if dropped."""
+        mid = int(merchant_id)
+        paths = self.get_session_paths(mid)
+        fresh = self.get_status(mid, merchant=merchant)
+        state = self._read_state_file(paths["state_file"]) or {}
+
+        if fresh.get("running") and fresh.get("engine") == "baileys":
+            health_url = str(state.get("health_url") or "").strip().rstrip("/")
+            if health_url:
+                try:
+                    headers = {}
+                    sec = get_internal_secret()
+                    if sec:
+                        headers["X-Baileys-Secret"] = sec
+                    res = httpx.get(f"{health_url}/probe", headers=headers, timeout=4.0)
+                    if res.status_code == 200:
+                        pdata = res.json() or {}
+                        if pdata.get("ok") is True and pdata.get("ws_open") is True:
+                            return {
+                                **fresh,
+                                "connected": True,
+                                "verified_live": True,
+                                "restarted": False,
+                                "status": "ONLINE",
+                                "connection_label": "CONNECTED - Verified live",
+                                "message": "CONNECTED - Verified live (WhatsApp socket responsive).",
+                            }
+                except Exception:
+                    pass
+
+                # Probe failed or socket closed: cleanly restart worker
+                self.stop_session(mid, merchant=merchant, unlink=False)
+                if merchant.get("wallet") and merchant.get("terms_accepted"):
+                    restarted = self.start_session(
+                        merchant,
+                        engine="baileys",
+                        api_base=api_base,
+                        initial_status="RECONNECTING",
+                    )
+                    time.sleep(0.4)
+                    latest = self.get_status(mid, merchant=merchant)
+                    return {
+                        **latest,
+                        "connected": False,
+                        "verified_live": False,
+                        "restarted": True,
+                        "status": "RECONNECTING" if latest.get("status") != "NEEDS_QR" else "NEEDS_QR",
+                        "connection_label": "RECONNECTING",
+                        "message": "RECONNECTING - Socket dropped, restarting WhatsApp worker.",
+                    }
+                disc_msg = "DISCONNECTED - Bind a wallet and accept terms to relaunch WhatsApp."
+                self._reverify_until.pop(mid, None)
+                self._write_initial_state(
+                    paths["state_file"],
+                    status="DISCONNECTED",
+                    message=disc_msg,
+                    pid=None,
+                    engine=fresh.get("engine") or "baileys",
+                )
+                return {
+                    **fresh,
+                    "connected": False,
+                    "verified_live": False,
+                    "restarted": False,
+                    "status": "DISCONNECTED",
+                    "connection_label": "DISCONNECTED",
+                    "message": disc_msg,
+                }
+
+            if fresh.get("status") in ("NEEDS_QR", "STARTING"):
+                return {
+                    **fresh,
+                    "verified_live": False,
+                    "restarted": False,
+                    "connection_label": str(fresh.get("status")),
+                    "message": str(fresh.get("message") or "WhatsApp worker starting."),
+                }
+
+        if fresh.get("running") and fresh.get("connected"):
+            self._reverify_until.pop(mid, None)
+            return {
+                **fresh,
+                "verified_live": True,
+                "restarted": False,
+                "connection_label": "CONNECTED - Verified live",
+                "message": "CONNECTED - Verified live.",
+            }
+
+        has_saved_auth = (paths["auth_dir"] / "creds.json").is_file() or (paths["profile_dir"] / "Default").exists()
+        if has_saved_auth and merchant.get("wallet") and merchant.get("terms_accepted"):
+            self.start_session(
+                merchant,
+                engine=fresh.get("engine") or "baileys",
+                api_base=api_base,
+                initial_status="RECONNECTING",
+            )
+            time.sleep(0.4)
+            latest = self.get_status(mid, merchant=merchant)
+            return {
+                **latest,
+                "connected": False,
+                "verified_live": False,
+                "restarted": True,
+                "status": "RECONNECTING" if latest.get("status") != "NEEDS_QR" else "NEEDS_QR",
+                "connection_label": "RECONNECTING",
+                "message": "RECONNECTING - Restarting WhatsApp worker with saved session.",
+            }
+
+        disc_msg = "DISCONNECTED - WhatsApp worker is offline. Click Launch to pair."
+        self._reverify_until.pop(mid, None)
+        self._write_initial_state(
+            paths["state_file"],
+            status="DISCONNECTED",
+            message=disc_msg,
+            pid=None,
+            engine=fresh.get("engine") or "baileys",
+        )
+        return {
+            **fresh,
+            "connected": False,
+            "verified_live": False,
+            "restarted": False,
+            "status": "DISCONNECTED",
+            "connection_label": "DISCONNECTED",
+            "message": disc_msg,
         }
 
     def get_qr_bytes(self, merchant_id: int) -> Optional[bytes]:
@@ -654,6 +865,8 @@ class WhatsAppSessionManager:
 
     def resume_active_sessions(self) -> None:
         """Auto-resume previously active sessions on server startup when configured."""
+        from routers.deps import has_active_merchant_license
+
         try:
             rows = solana_db.list_whatsapp_sessions()
         except Exception as exc:
@@ -672,6 +885,9 @@ class WhatsAppSessionManager:
                 continue
             merchant = acc["merchant"]
             if not merchant.get("wallet") or not merchant.get("terms_accepted"):
+                continue
+            if not has_active_merchant_license(merchant, acc.get("subscription")):
+                logger.info("Skipping WhatsApp auto-resume for unlicensed/expired merchant #%d.", mid)
                 continue
             try:
                 self.start_session(merchant)

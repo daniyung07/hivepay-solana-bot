@@ -36,6 +36,16 @@ def _is_demo_mode(secret_key: Optional[str] = None) -> bool:
     return os.getenv("PAYSTACK_DEMO_MODE", "").strip().lower() in ("1", "true", "yes")
 
 
+def _resolve_lookup_key(secret_key: Optional[str] = None) -> str:
+    """Return optional read-only PAYSTACK_RESOLVE_KEY for /bank & /bank/resolve, else merchant/server key."""
+    return (
+        os.getenv("PAYSTACK_RESOLVE_KEY", "").strip()
+        or (secret_key or "").strip()
+        or os.getenv("PAYSTACK_SECRET_KEY", "").strip()
+        or PAYSTACK_SECRET_KEY
+    )
+
+
 def _get_headers(secret_key: Optional[str] = None) -> Dict[str, str]:
     """Return authorization headers for Paystack REST API."""
     key = (secret_key or "").strip() or os.getenv("PAYSTACK_SECRET_KEY", "").strip() or PAYSTACK_SECRET_KEY
@@ -328,12 +338,13 @@ def list_banks(secret_key: Optional[str] = None) -> list[Dict[str, str]]:
     if _BANK_CACHE["banks"] and (now - float(_BANK_CACHE["fetched_at"])) < 3600:
         return list(_BANK_CACHE["banks"])
 
-    if _is_demo_mode(secret_key=secret_key):
+    lookup_key = _resolve_lookup_key(secret_key=secret_key)
+    if _is_demo_mode(secret_key=lookup_key) or not lookup_key.startswith("sk_"):
         return list(NIGERIAN_BANKS)
 
     try:
         url = f"{PAYSTACK_BASE_URL}/bank?country=nigeria&perPage=100"
-        resp = requests.get(url, headers=_get_headers(secret_key=secret_key), timeout=8.0)
+        resp = requests.get(url, headers=_get_headers(secret_key=lookup_key), timeout=8.0)
         body = resp.json()
         if body.get("status") and isinstance(body.get("data"), list):
             banks = [
@@ -359,11 +370,14 @@ def resolve_bank_account(
 ) -> Dict[str, Any]:
     """
     Resolve a 10-digit Nigerian NUBAN account name via Paystack GET /bank/resolve.
+    Normalizes 11-digit Nigerian wallet numbers starting with '0' (e.g. 0913... -> 913...).
     Falls back cleanly with an honest demo_mode notice when no live Paystack key is configured.
     """
     digits = "".join(ch for ch in (account_number or "") if ch.isdigit())
+    if len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
     if not re.fullmatch(r"\d{10}", digits):
-        raise PaystackError("Enter a valid 10-digit NUBAN bank/OPay account number.")
+        raise PaystackError("Enter a valid 10-digit NUBAN bank account number.")
 
     clean_code = (bank_code or "").strip()
     clean_bank_name = (bank_name or "").strip()
@@ -384,11 +398,10 @@ def resolve_bank_account(
     if not clean_code:
         raise PaystackError("Select a bank or fintech (e.g. OPay, PalmPay, GTBank) to resolve the account.")
 
-    has_live_key = bool(
-        ((secret_key or "").strip() or os.getenv("PAYSTACK_SECRET_KEY", "").strip() or PAYSTACK_SECRET_KEY)
-        .startswith("sk_")
-    )
-    if not has_live_key or _is_demo_mode(secret_key=secret_key):
+    resolve_env_key = os.getenv("PAYSTACK_RESOLVE_KEY", "").strip()
+    lookup_key = _resolve_lookup_key(secret_key=secret_key)
+    has_live_key = bool(lookup_key.startswith("sk_"))
+    if not has_live_key or _is_demo_mode(secret_key=lookup_key):
         return {
             "verified": False,
             "demo_mode": True,
@@ -404,7 +417,7 @@ def resolve_bank_account(
         resp = requests.get(
             url,
             params={"account_number": digits, "bank_code": clean_code},
-            headers=_get_headers(secret_key=secret_key),
+            headers=_get_headers(secret_key=lookup_key),
             timeout=10.0,
         )
         body = resp.json()
@@ -414,8 +427,15 @@ def resolve_bank_account(
         raise PaystackError(f"Unexpected error resolving NUBAN account: {exc}") from exc
 
     if not body.get("status"):
-        msg = body.get("message") or "Could not resolve account number with selected bank."
-        raise PaystackError(str(msg))
+        msg = str(body.get("message") or "Could not resolve account number with selected bank.")
+        low_msg = msg.lower()
+        if getattr(resp, "status_code", None) == 429 or "limit" in low_msg or "test mode" in low_msg:
+            if not resolve_env_key:
+                raise PaystackError(
+                    "Paystack test-mode daily NUBAN lookup limit reached. Enter account name manually or set PAYSTACK_RESOLVE_KEY."
+                )
+            raise PaystackError("Paystack daily NUBAN lookup limit reached. Enter account name manually.")
+        raise PaystackError(msg)
 
     data = body.get("data") or {}
     acct_name = str(data.get("account_name") or "").strip()

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "mkdir -p .vercel_empty && touch .vercel_empty/.vercel_proxy",
+  "outputDirectory": ".vercel_empty",
+  "rewrites": [
+    { "source": "/", "destination": "https://hivepay.up.railway.app/" },
+    { "source": "/portal", "destination": "https://hivepay.up.railway.app/portal" },
+    { "source": "/admin", "destination": "https://hivepay.up.railway.app/admin" },
+    { "source": "/dashboard", "destination": "https://hivepay.up.railway.app/dashboard" },
+    { "source": "/dashboard/:path*", "destination": "https://hivepay.up.railway.app/dashboard/:path*" },
+    { "source": "/connect", "destination": "https://hivepay.up.railway.app/connect" },
+    { "source": "/pay/:path*", "destination": "https://hivepay.up.railway.app/pay/:path*" },
+    { "source": "/sign/:path*", "destination": "https://hivepay.up.railway.app/sign/:path*" },
+    { "source": "/api/:path*", "destination": "https://hivepay.up.railway.app/api/:path*" },
+    { "source": "/webhook/:path*", "destination": "https://hivepay.up.railway.app/webhook/:path*" },
+    { "source": "/static/:path*", "destination": "https://hivepay.up.railway.app/static/:path*" },
+    { "source": "/assets/:path*", "destination": "https://hivepay.up.railway.app/assets/:path*" },
+    { "source": "/env-config.js", "destination": "https://hivepay.up.railway.app/env-config.js" },
+    { "source": "/sw.js", "destination": "https://hivepay.up.railway.app/sw.js" },
+    { "source": "/favicon.ico", "destination": "https://hivepay.up.railway.app/favicon.ico" },
+    { "source": "/health", "destination": "https://hivepay.up.railway.app/health" },
+    { "source": "/qr", "destination": "https://hivepay.up.railway.app/qr" },
+    { "source": "/qr/:path*", "destination": "https://hivepay.up.railway.app/qr/:path*" },
+    { "source": "/(.*)", "destination": "https://hivepay.up.railway.app/$1" }
+  ]
+}

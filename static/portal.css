@@ -1,5 +1,5 @@
 /* ==========================================================================
-   HivePay Web Portal — Semantic Theme Tokens & UI Component System
+   Solabort Web Portal - Semantic Theme Tokens & UI Component System
    Zero important overrides. Linear / Stripe / Resend Light & Dark themes.
    ========================================================================== */
 
@@ -18,20 +18,27 @@ html.light {
     --hp-text: #09090b;
     --hp-text-secondary: #3f3f46;
     --hp-text-muted: #71717a;
-    --hp-accent: #059669;
-    --hp-accent-hover: #047857;
+    --hp-accent: #047857;
+    --hp-accent-hover: #065f46;
     --hp-accent-contrast: #ffffff;
-    --hp-accent-soft: rgba(5, 150, 105, 0.08);
-    --hp-accent-border: rgba(5, 150, 105, 0.25);
-    --hp-warn-text: #b45309;
-    --hp-warn-soft: #fffbeb;
-    --hp-warn-border: rgba(217, 119, 6, 0.3);
+    --hp-accent-soft: rgba(4, 120, 87, 0.09);
+    --hp-accent-border: rgba(4, 120, 87, 0.28);
+    --hp-btn-accent: #047857;
+    --hp-btn-accent-hover: #065f46;
+    --hp-btn-accent-contrast: #ffffff;
+    --hp-link-primary: #047857;
+    --hp-link-primary-hover: #065f46;
+    --hp-link-secondary: #0284c7;
+    --hp-link-secondary-hover: #0369a1;
+    --hp-warn-text: #1e3a8a;
+    --hp-warn-soft: #dbeafe;
+    --hp-warn-border: #93c5fd;
     --hp-info-text: #0369a1;
     --hp-info-soft: #f0f9ff;
     --hp-info-border: rgba(2, 132, 199, 0.28);
-    --hp-danger-text: #be123c;
-    --hp-danger-soft: #fff1f2;
-    --hp-danger-border: rgba(225, 29, 72, 0.28);
+    --hp-danger-text: #b91c1c;
+    --hp-danger-soft: #fef2f2;
+    --hp-danger-border: rgba(220, 38, 38, 0.28);
     --hp-shadow: 0 1px 2px rgba(9, 9, 11, 0.04);
 }
 
@@ -54,15 +61,22 @@ html.dark {
     --hp-accent-contrast: #042f1e;
     --hp-accent-soft: rgba(16, 185, 129, 0.11);
     --hp-accent-border: rgba(16, 185, 129, 0.28);
-    --hp-warn-text: #fbbf24;
-    --hp-warn-soft: rgba(245, 158, 11, 0.1);
-    --hp-warn-border: rgba(245, 158, 11, 0.26);
+    --hp-btn-accent: #047857;
+    --hp-btn-accent-hover: #065f46;
+    --hp-btn-accent-contrast: #ffffff;
+    --hp-link-primary: #34d399;
+    --hp-link-primary-hover: #6ee7b7;
+    --hp-link-secondary: #38bdf8;
+    --hp-link-secondary-hover: #7dd3fc;
+    --hp-warn-text: #e0f2fe;
+    --hp-warn-soft: #0c2a4d;
+    --hp-warn-border: #38bdf8;
     --hp-info-text: #38bdf8;
     --hp-info-soft: rgba(56, 189, 248, 0.1);
     --hp-info-border: rgba(56, 189, 248, 0.26);
-    --hp-danger-text: #fb7185;
-    --hp-danger-soft: rgba(244, 63, 94, 0.12);
-    --hp-danger-border: rgba(244, 63, 94, 0.28);
+    --hp-danger-text: #f87171;
+    --hp-danger-soft: rgba(239, 68, 68, 0.14);
+    --hp-danger-border: rgba(239, 68, 68, 0.30);
     --hp-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 1px 2px rgba(0, 0, 0, 0.4);
 }
 
@@ -83,13 +97,19 @@ body {
     font-variant-numeric: tabular-nums;
 }
 
-/* Anti-FOUC Boot State (shows dashboard app shell instead of auth flash) */
+/* Anti-FOUC Boot State (shows dashboard app shell instead of auth or landing flash) */
+html.hp-boot-authed #view-landing,
+html.hp-boot-authed #auth-modal,
 html.hp-boot-authed #view-auth {
     display: none;
 }
 
 html.hp-boot-authed #view-dashboard {
     display: flex;
+}
+
+body.hp-modal-open {
+    overflow: hidden;
 }
 
 /* App Shell & Sticky Left Navigation Rail */
@@ -142,6 +162,7 @@ html.hp-boot-authed #view-dashboard {
 .hp-main-canvas {
     flex: 1 1 0%;
     min-width: 0;
+    overflow-x: clip;
 }
 
 /* Tactile Micro-Interaction */
@@ -202,21 +223,37 @@ html.hp-boot-authed #view-dashboard {
 }
 
 .hp-danger-text {
-    color: var(--hp-danger-text);
+    color: var(--hp-text-secondary);
 }
 
-.hp-link-subtle {
+.hp-link-subtle,
+.hp-link-subtle:visited {
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
-    color: var(--hp-text-secondary);
-    font-weight: 500;
+    color: var(--hp-link-secondary);
+    font-weight: 600;
+    text-decoration: none;
+    text-underline-offset: 2px;
     cursor: pointer;
     transition: color 140ms ease;
 }
 
-.hp-link-subtle:hover {
-    color: var(--hp-text);
+.hp-link-subtle:hover:not(:disabled) {
+    color: var(--hp-link-secondary-hover);
+    text-decoration: underline;
+}
+
+.hp-link-subtle:focus-visible {
+    outline: 2px solid var(--hp-link-secondary);
+    outline-offset: 2px;
+    border-radius: 0.25rem;
+}
+
+.hp-link-subtle:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    text-decoration: none;
 }
 
 /* Surfaces: Cards & Subcards (4px/8px grid, unified 12px/8px radii) */
@@ -266,12 +303,56 @@ html.hp-boot-authed #view-dashboard {
     }
 }
 
+.hp-reg-phone-row {
+    display: grid;
+    grid-template-columns: 6.5rem minmax(0, 1fr);
+    gap: 0.5rem;
+    align-items: center;
+}
+
+.hp-reg-phone-row #reg-country-code,
+.hp-reg-phone-row #reg-phone {
+    width: 100%;
+    min-width: 0;
+}
+
+.hp-reg-phone-row #btn-send-phone-otp {
+    grid-column: 1 / -1;
+    width: 100%;
+}
+
+@media (min-width: 640px) {
+    .hp-reg-phone-row {
+        display: flex;
+        align-items: center;
+    }
+
+    .hp-reg-phone-row #reg-country-code {
+        width: 7rem;
+        flex-shrink: 0;
+    }
+
+    .hp-reg-phone-row #reg-phone {
+        flex: 1 1 0%;
+        min-width: 0;
+    }
+
+    .hp-reg-phone-row #btn-send-phone-otp {
+        width: auto;
+        flex-shrink: 0;
+    }
+}
+
 .hp-dot-accent {
     background-color: var(--hp-accent);
 }
 
 .hp-dot-warn {
-    background-color: var(--hp-warn-text);
+    background-color: #2563eb;
+}
+
+html.dark .hp-dot-warn {
+    background-color: #38bdf8;
 }
 
 .hp-dot-info {
@@ -308,10 +389,50 @@ html.hp-boot-authed #view-dashboard {
 }
 
 .hp-option-card-active {
-    background-color: var(--hp-accent-soft);
-    border: 1px solid var(--hp-accent-border);
+    background-color: #064e3b;
+    border: 1px solid #047857;
     border-radius: 0.5rem;
-    color: var(--hp-text);
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(4, 120, 87, 0.22);
+}
+
+.hp-option-card-active .hp-text,
+.hp-option-card-active .hp-accent-text {
+    color: #ffffff;
+}
+
+.hp-option-card-active .hp-text-secondary {
+    color: #ecfdf5;
+}
+
+.hp-option-card-active .hp-text-muted {
+    color: #d1fae5;
+}
+
+.hp-option-card-active code {
+    background-color: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+    padding: 0.05rem 0.3rem;
+    border-radius: 0.25rem;
+}
+
+.hp-option-card-active .hp-badge,
+.hp-option-card-active .hp-badge-accent,
+.hp-option-card-active .hp-badge-warn,
+.hp-option-card-active .hp-badge-info {
+    background-color: #022c22;
+    border-color: #10b981;
+    color: #ecfdf5;
+}
+
+.hp-option-card-active .hp-btn-primary {
+    background-color: #047857;
+    border: 1px solid #10b981;
+    color: #ffffff;
+}
+
+.hp-option-card-active .hp-btn-primary:hover:not(:disabled) {
+    background-color: #059669;
 }
 
 .hp-option-card-info {
@@ -427,8 +548,8 @@ input[type="checkbox"].hp-checkbox {
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
-    background-color: var(--hp-accent);
-    color: var(--hp-accent-contrast);
+    background-color: var(--hp-btn-accent);
+    color: var(--hp-btn-accent-contrast);
     border: 1px solid transparent;
     border-radius: 0.5rem;
     font-weight: 600;
@@ -436,7 +557,7 @@ input[type="checkbox"].hp-checkbox {
 }
 
 .hp-btn-primary:hover:not(:disabled) {
-    background-color: var(--hp-accent-hover);
+    background-color: var(--hp-btn-accent-hover);
 }
 
 .hp-btn-primary:focus-visible {
@@ -482,20 +603,32 @@ input[type="checkbox"].hp-checkbox {
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
-    background-color: var(--hp-danger-soft);
-    color: var(--hp-danger-text);
-    border: 1px solid var(--hp-danger-border);
+    background-color: #18181b;
+    color: #ffffff;
+    border: 1px solid #18181b;
     border-radius: 0.5rem;
     font-weight: 600;
     cursor: pointer;
 }
 
 .hp-btn-danger:hover:not(:disabled) {
-    filter: brightness(0.96);
+    background-color: #27272a;
+    border-color: #27272a;
+}
+
+html.dark .hp-btn-danger {
+    background-color: #27272a;
+    color: #fafafa;
+    border-color: rgba(255, 255, 255, 0.2);
+}
+
+html.dark .hp-btn-danger:hover:not(:disabled) {
+    background-color: #3f3f46;
+    border-color: rgba(255, 255, 255, 0.3);
 }
 
 .hp-btn-danger:focus-visible {
-    outline: 2px solid var(--hp-danger-border);
+    outline: 2px solid var(--hp-border-strong);
     outline-offset: 2px;
 }
 
@@ -588,6 +721,16 @@ input[type="checkbox"].hp-checkbox {
 .hp-alert-warn {
     background-color: var(--hp-warn-soft);
     border: 1px solid var(--hp-warn-border);
+    border-left: 3px solid #2563eb;
+    color: var(--hp-warn-text);
+}
+
+html.dark .hp-alert-warn {
+    border-left-color: #38bdf8;
+}
+
+.hp-alert-warn strong,
+.hp-alert-warn code {
     color: var(--hp-warn-text);
 }
 
@@ -632,8 +775,8 @@ input[type="checkbox"].hp-switch::after {
 }
 
 input[type="checkbox"].hp-switch:checked {
-    background-color: var(--hp-accent);
-    border-color: var(--hp-accent);
+    background-color: var(--hp-btn-accent);
+    border-color: var(--hp-btn-accent);
 }
 
 input[type="checkbox"].hp-switch:checked::after {
@@ -774,6 +917,45 @@ html.dark .auth-pill-active {
     pointer-events: none;
 }
 
+#dash-toast {
+    position: fixed;
+    top: 4.25rem;
+    right: 1rem;
+    left: 1rem;
+    margin-left: auto;
+    max-width: 28rem;
+    z-index: 60;
+    box-shadow: 0 12px 30px rgba(9, 9, 11, 0.22);
+}
+
+#dash-toast.hidden {
+    display: none;
+}
+
+#dash-toast.hp-alert-accent {
+    background-color: #ecfdf5;
+}
+
+html.dark #dash-toast.hp-alert-accent {
+    background-color: #022c22;
+}
+
+#dash-toast.hp-alert-info {
+    background-color: #f0f9ff;
+}
+
+html.dark #dash-toast.hp-alert-info {
+    background-color: #0c2a4d;
+}
+
+#dash-toast.hp-alert-danger {
+    background-color: #fef2f2;
+}
+
+html.dark #dash-toast.hp-alert-danger {
+    background-color: #2a0f12;
+}
+
 .hp-sparkline-box {
     display: block;
     width: 124px;
@@ -853,6 +1035,19 @@ details[open] .hp-faq-chevron {
     opacity: 1;
     visibility: visible;
     transform: translateY(0);
+}
+
+@media (max-width: 639px) {
+    .hp-tooltip-content {
+        left: 50%;
+        transform: translate(-50%, 2px);
+        max-width: min(14rem, calc(100vw - 3rem));
+    }
+
+    .hp-tooltip:hover .hp-tooltip-content,
+    .hp-tooltip:focus-within .hp-tooltip-content {
+        transform: translate(-50%, 0);
+    }
 }
 
 /* Spinner & Skeleton Pulse */
@@ -962,8 +1157,8 @@ details[open] .hp-faq-chevron {
 .hp-chat-bubble-user {
     align-self: flex-end;
     max-width: 82%;
-    background-color: var(--hp-accent);
-    color: var(--hp-accent-contrast);
+    background-color: var(--hp-btn-accent);
+    color: var(--hp-btn-accent-contrast);
     border-radius: 0.75rem 0.75rem 0.2rem 0.75rem;
     padding: 0.5rem 0.75rem;
     font-size: 0.8125rem;
@@ -1095,6 +1290,393 @@ details[open] .hp-faq-chevron {
     box-shadow: var(--hp-shadow);
 }
 
+/* Auth Modal Dialog & Responsive Scroll */
+.hp-auth-modal-backdrop {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    overflow-y: auto;
+    padding: 1.25rem 1rem;
+}
+
+.hp-auth-dialog {
+    width: 100%;
+    max-width: 420px;
+    margin: auto;
+}
+
+.hp-modal-close-btn {
+    width: 1.875rem;
+    height: 1.875rem;
+    font-size: 1rem;
+    line-height: 1;
+}
+
+/* Showcase Landing Page & Interactive WhatsApp Preview */
+.hp-landing {
+    padding: 1.75rem 1rem 2.75rem;
+    overflow-x: hidden;
+}
+
+.hp-landing.hidden {
+    display: none;
+}
+
+.hp-landing-container {
+    width: 100%;
+    max-width: 72rem;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2rem;
+}
+
+.hp-hero-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2rem;
+    align-items: center;
+}
+
+.hp-hero-copy {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1rem;
+    min-width: 0;
+}
+
+.hp-landing-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.3125rem 0.75rem;
+    border-radius: 9999px;
+    border: 1px solid var(--hp-border);
+    background-color: var(--hp-surface);
+    color: var(--hp-text-secondary);
+    font-size: 0.75rem;
+    font-weight: 600;
+    box-shadow: var(--hp-shadow);
+}
+
+.hp-hero-title {
+    font-size: clamp(1.875rem, 4.2vw, 3.125rem);
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: -0.03em;
+    color: var(--hp-text);
+}
+
+.hp-hero-subtitle {
+    font-size: clamp(0.9375rem, 1.4vw, 1.0625rem);
+    line-height: 1.55;
+    color: var(--hp-text-secondary);
+    max-width: 34rem;
+}
+
+.hp-hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    padding-top: 0.25rem;
+}
+
+.hp-hero-cta {
+    height: 2.625rem;
+    padding: 0 1.25rem;
+    font-size: 0.875rem;
+}
+
+.hp-hero-note {
+    font-size: 0.75rem;
+    color: var(--hp-text-muted);
+}
+
+.hp-hero-preview {
+    display: flex;
+    justify-content: center;
+    min-width: 0;
+}
+
+.hp-phone-frame {
+    width: 100%;
+    max-width: 344px;
+    border-radius: 1.75rem;
+    border: 1px solid var(--hp-border-strong);
+    background-color: var(--hp-surface);
+    box-shadow: var(--hp-shadow), 0 20px 45px rgba(9, 9, 11, 0.12);
+    padding: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.hp-phone-frame:focus,
+.hp-phone-frame.hp-phone-frame-focus {
+    outline: none;
+    border-color: var(--hp-accent);
+    box-shadow: 0 0 0 3px var(--hp-accent-soft), 0 20px 45px rgba(9, 9, 11, 0.12);
+}
+
+html.dark .hp-phone-frame {
+    box-shadow: var(--hp-shadow), 0 24px 50px rgba(0, 0, 0, 0.55);
+}
+
+.hp-phone-notch {
+    width: 5.5rem;
+    height: 0.375rem;
+    border-radius: 9999px;
+    background-color: var(--hp-surface-muted);
+    margin: 0.125rem auto 0;
+}
+
+.hp-phone-statusbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 0.375rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    color: var(--hp-text-muted);
+}
+
+.hp-wa-header {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.625rem 0.75rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--hp-border);
+    background-color: var(--hp-surface-subtle);
+}
+
+.hp-wa-avatar {
+    width: 2rem;
+    height: 2rem;
+    border-radius: 9999px;
+    background-color: var(--hp-btn-accent);
+    color: var(--hp-btn-accent-contrast);
+    font-size: 0.75rem;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.hp-wa-name {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--hp-text);
+    line-height: 1.2;
+}
+
+.hp-wa-status {
+    font-size: 0.6875rem;
+    color: var(--hp-accent);
+    line-height: 1.25;
+}
+
+.hp-wa-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+}
+
+.hp-wa-pill {
+    padding: 0.25rem 0.625rem;
+    border-radius: 9999px;
+    border: 1px solid var(--hp-border);
+    background-color: var(--hp-surface-subtle);
+    color: var(--hp-text-secondary);
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.hp-wa-pill:hover {
+    border-color: var(--hp-border-strong);
+    color: var(--hp-text);
+}
+
+.hp-wa-pill-active,
+.hp-preview-pill-active {
+    background-color: var(--hp-accent-soft);
+    border-color: var(--hp-accent-border);
+    color: var(--hp-accent);
+}
+
+.hp-wa-messages {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+    min-height: 10.75rem;
+    padding: 0.75rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--hp-border);
+    background-color: var(--hp-bg);
+}
+
+@keyframes hp-preview-enter {
+    from {
+        opacity: 0;
+        transform: translateY(4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.hp-preview-msg-enter {
+    animation: hp-preview-enter 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .hp-preview-msg-enter {
+        animation: none;
+    }
+}
+
+.hp-wa-msg-user {
+    align-self: flex-end;
+    max-width: 85%;
+    padding: 0.4375rem 0.75rem;
+    border-radius: 0.75rem 0.75rem 0.2rem 0.75rem;
+    background-color: var(--hp-btn-accent);
+    color: var(--hp-btn-accent-contrast);
+    font-size: 0.75rem;
+    font-weight: 600;
+    word-break: break-word;
+}
+
+.hp-wa-msg-bot {
+    align-self: flex-start;
+    max-width: 92%;
+    padding: 0.625rem 0.75rem;
+    border-radius: 0.75rem 0.75rem 0.75rem 0.2rem;
+    border: 1px solid var(--hp-border);
+    background-color: var(--hp-surface);
+    color: var(--hp-text);
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    box-shadow: var(--hp-shadow);
+}
+
+.hp-wa-msg-title {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--hp-text);
+}
+
+.hp-wa-msg-body {
+    font-size: 0.75rem;
+    line-height: 1.45;
+    color: var(--hp-text-secondary);
+    word-break: break-word;
+}
+
+.hp-wa-msg-meta {
+    font-size: 0.625rem;
+    font-weight: 600;
+    color: var(--hp-accent);
+}
+
+.hp-wa-composer {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.375rem 0.5rem 0.375rem 0.75rem;
+    border-radius: 9999px;
+    border: 1px solid var(--hp-border);
+    background-color: var(--hp-surface-subtle);
+}
+
+.hp-wa-composer-input {
+    flex: 1 1 0%;
+    min-width: 0;
+    font-size: 0.75rem;
+    color: var(--hp-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.hp-wa-send-btn {
+    height: 1.75rem;
+    padding: 0 0.75rem;
+    border-radius: 9999px;
+    background-color: var(--hp-btn-accent);
+    color: var(--hp-btn-accent-contrast);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    flex-shrink: 0;
+}
+
+.hp-metrics-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+}
+
+.hp-metric-card {
+    padding: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+}
+
+.hp-metric-value {
+    font-size: 1.75rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    color: var(--hp-accent);
+    line-height: 1.15;
+}
+
+.hp-metric-label {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--hp-text);
+}
+
+.hp-metric-desc {
+    font-size: 0.75rem;
+    line-height: 1.5;
+    color: var(--hp-text-muted);
+}
+
+@media (min-width: 640px) {
+    .hp-landing {
+        padding: 2.25rem 1.5rem 3rem;
+    }
+}
+
+@media (min-width: 768px) {
+    .hp-metrics-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 1024px) {
+    .hp-landing {
+        padding: 2.5rem 2rem 3rem;
+    }
+    .hp-hero-grid {
+        grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+        gap: 3rem;
+    }
+    .hp-hero-preview {
+        justify-content: flex-end;
+    }
+}
+
 /* Utility visibility override (loaded after component display rules, zero overrides) */
 [hidden],
 .hp-badge.hidden,
@@ -1197,8 +1779,8 @@ details[open] .hp-faq-chevron {
     height: 1.05rem;
     padding: 0 0.25rem;
     border-radius: 9999px;
-    background-color: var(--hp-accent);
-    color: var(--hp-accent-contrast);
+    background-color: var(--hp-btn-accent);
+    color: var(--hp-btn-accent-contrast);
     font-size: 0.625rem;
     font-weight: 700;
     line-height: 1.05rem;
@@ -1214,9 +1796,15 @@ details[open] .hp-faq-chevron {
 .hp-sign-banner {
     background-color: var(--hp-warn-soft);
     border: 1px solid var(--hp-warn-border);
-    color: var(--hp-text);
+    color: var(--hp-warn-text);
     border-radius: 0.75rem;
     box-shadow: var(--hp-shadow);
+}
+
+.hp-sign-banner .hp-text,
+.hp-sign-banner .hp-text-secondary,
+.hp-sign-banner .hp-text-muted {
+    color: var(--hp-warn-text);
 }
 
 /* Deposit Method Segmented Tabs & Explorer Href Links */
@@ -1267,16 +1855,239 @@ details[open] .hp-faq-chevron {
     }
 }
 
-.hp-tx-link {
+.hp-tx-link,
+.hp-tx-link:visited {
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
-    color: var(--hp-accent);
+    color: var(--hp-link-primary);
     font-weight: 600;
     text-decoration: none;
+    text-underline-offset: 2px;
     white-space: nowrap;
+    cursor: pointer;
+    transition: color 140ms ease;
 }
 
-.hp-tx-link:hover {
+.hp-tx-link:hover:not(:disabled) {
+    color: var(--hp-link-primary-hover);
     text-decoration: underline;
+}
+
+.hp-tx-link:focus-visible {
+    outline: 2px solid var(--hp-link-primary);
+    outline-offset: 2px;
+    border-radius: 0.25rem;
+}
+
+.hp-tx-link:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    text-decoration: none;
+}
+
+/* Borderless Vibrant Inline Links & Unstyled Text Action Buttons */
+#deposit-result a,
+#deposit-result a:visited,
+#withdraw-result a,
+#withdraw-result a:visited,
+button.hp-accent-text:where(:not(.btn-snap):not([class*="hp-btn"]):not(.hp-nav-item):not(.hp-dep-tab):not(.hp-seg-btn):not(.hp-eye-btn):not(.hp-icon-btn):not(.hp-tooltip-trigger):not(.hp-wa-pill):not(.hp-chip-btn):not(.hp-option-card):not(.hp-option-card-active):not(.hp-option-card-info)) {
+    color: var(--hp-link-primary);
+    font-weight: 600;
+    cursor: pointer;
+    text-underline-offset: 2px;
+    transition: color 140ms ease;
+}
+
+#deposit-result a:hover,
+#withdraw-result a:hover,
+button.hp-accent-text:where(:not(.btn-snap):not([class*="hp-btn"]):not(.hp-nav-item):not(.hp-dep-tab):not(.hp-seg-btn):not(.hp-eye-btn):not(.hp-icon-btn):not(.hp-tooltip-trigger):not(.hp-wa-pill):not(.hp-chip-btn):not(.hp-option-card):not(.hp-option-card-active):not(.hp-option-card-info)):hover:not(:disabled) {
+    color: var(--hp-link-primary-hover);
+    text-decoration: underline;
+}
+
+#deposit-result a:focus-visible,
+#withdraw-result a:focus-visible,
+button.hp-accent-text:where(:not(.btn-snap):not([class*="hp-btn"]):not(.hp-nav-item):not(.hp-dep-tab):not(.hp-seg-btn):not(.hp-eye-btn):not(.hp-icon-btn):not(.hp-tooltip-trigger):not(.hp-wa-pill):not(.hp-chip-btn):not(.hp-option-card):not(.hp-option-card-active):not(.hp-option-card-info)):focus-visible {
+    outline: 2px solid var(--hp-link-primary);
+    outline-offset: 2px;
+    border-radius: 0.25rem;
+}
+
+button.hp-accent-text:where(:not(.btn-snap):not([class*="hp-btn"]):not(.hp-nav-item):not(.hp-dep-tab):not(.hp-seg-btn):not(.hp-eye-btn):not(.hp-icon-btn):not(.hp-tooltip-trigger):not(.hp-wa-pill):not(.hp-chip-btn):not(.hp-option-card):not(.hp-option-card-active):not(.hp-option-card-info)):disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    text-decoration: none;
+}
+
+:root a:where(:not([class*="hp-btn"]):not(.hp-nav-item):not(.hp-option-card):not(.hp-option-card-active):not(.hp-option-card-info):not(.hp-tx-link):not(.hp-link-subtle):not(.hp-brand-link)),
+:root a:where(:not([class*="hp-btn"]):not(.hp-nav-item):not(.hp-option-card):not(.hp-option-card-active):not(.hp-option-card-info):not(.hp-tx-link):not(.hp-link-subtle):not(.hp-brand-link)):visited,
+button.hp-text-muted:where(:not(.btn-snap):not([class*="hp-btn"]):not(.hp-nav-item):not(.hp-dep-tab):not(.hp-seg-btn):not(.hp-eye-btn):not(.hp-icon-btn):not(.hp-tooltip-trigger):not(.hp-wa-pill):not(.hp-chip-btn):not(.hp-option-card):not(.hp-option-card-active):not(.hp-option-card-info):not(.hp-tx-link):not(.hp-link-subtle)),
+button.hp-text-secondary:where(:not(.btn-snap):not([class*="hp-btn"]):not(.hp-nav-item):not(.hp-dep-tab):not(.hp-seg-btn):not(.hp-eye-btn):not(.hp-icon-btn):not(.hp-tooltip-trigger):not(.hp-wa-pill):not(.hp-chip-btn):not(.hp-option-card):not(.hp-option-card-active):not(.hp-option-card-info):not(.hp-tx-link):not(.hp-link-subtle)) {
+    color: var(--hp-link-secondary);
+    font-weight: 600;
+    text-decoration: none;
+    text-underline-offset: 2px;
+    cursor: pointer;
+    transition: color 140ms ease;
+}
+
+:root a:where(:not([class*="hp-btn"]):not(.hp-nav-item):not(.hp-option-card):not(.hp-option-card-active):not(.hp-option-card-info):not(.hp-tx-link):not(.hp-link-subtle):not(.hp-brand-link)):hover,
+button.hp-text-muted:where(:not(.btn-snap):not([class*="hp-btn"]):not(.hp-nav-item):not(.hp-dep-tab):not(.hp-seg-btn):not(.hp-eye-btn):not(.hp-icon-btn):not(.hp-tooltip-trigger):not(.hp-wa-pill):not(.hp-chip-btn):not(.hp-option-card):not(.hp-option-card-active):not(.hp-option-card-info):not(.hp-tx-link):not(.hp-link-subtle)):hover:not(:disabled),
+button.hp-text-secondary:where(:not(.btn-snap):not([class*="hp-btn"]):not(.hp-nav-item):not(.hp-dep-tab):not(.hp-seg-btn):not(.hp-eye-btn):not(.hp-icon-btn):not(.hp-tooltip-trigger):not(.hp-wa-pill):not(.hp-chip-btn):not(.hp-option-card):not(.hp-option-card-active):not(.hp-option-card-info):not(.hp-tx-link):not(.hp-link-subtle)):hover:not(:disabled) {
+    color: var(--hp-link-secondary-hover);
+    text-decoration: underline;
+}
+
+:root a:where(:not([class*="hp-btn"]):not(.hp-nav-item):not(.hp-option-card):not(.hp-option-card-active):not(.hp-option-card-info):not(.hp-tx-link):not(.hp-link-subtle):not(.hp-brand-link)):focus-visible,
+button.hp-text-muted:where(:not(.btn-snap):not([class*="hp-btn"]):not(.hp-nav-item):not(.hp-dep-tab):not(.hp-seg-btn):not(.hp-eye-btn):not(.hp-icon-btn):not(.hp-tooltip-trigger):not(.hp-wa-pill):not(.hp-chip-btn):not(.hp-option-card):not(.hp-option-card-active):not(.hp-option-card-info):not(.hp-tx-link):not(.hp-link-subtle)):focus-visible,
+button.hp-text-secondary:where(:not(.btn-snap):not([class*="hp-btn"]):not(.hp-nav-item):not(.hp-dep-tab):not(.hp-seg-btn):not(.hp-eye-btn):not(.hp-icon-btn):not(.hp-tooltip-trigger):not(.hp-wa-pill):not(.hp-chip-btn):not(.hp-option-card):not(.hp-option-card-active):not(.hp-option-card-info):not(.hp-tx-link):not(.hp-link-subtle)):focus-visible {
+    outline: 2px solid var(--hp-link-secondary);
+    outline-offset: 2px;
+    border-radius: 0.25rem;
+}
+
+button.hp-text-muted:where(:not(.btn-snap):not([class*="hp-btn"]):not(.hp-nav-item):not(.hp-dep-tab):not(.hp-seg-btn):not(.hp-eye-btn):not(.hp-icon-btn):not(.hp-tooltip-trigger):not(.hp-wa-pill):not(.hp-chip-btn):not(.hp-option-card):not(.hp-option-card-active):not(.hp-option-card-info):not(.hp-tx-link):not(.hp-link-subtle)):disabled,
+button.hp-text-secondary:where(:not(.btn-snap):not([class*="hp-btn"]):not(.hp-nav-item):not(.hp-dep-tab):not(.hp-seg-btn):not(.hp-eye-btn):not(.hp-icon-btn):not(.hp-tooltip-trigger):not(.hp-wa-pill):not(.hp-chip-btn):not(.hp-option-card):not(.hp-option-card-active):not(.hp-option-card-info):not(.hp-tx-link):not(.hp-link-subtle)):disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    text-decoration: none;
+}
+
+/* High-Contrast Link Overrides Inside Active Dark-Green Cards & Blue Alert Banners */
+.hp-option-card-active .hp-tx-link,
+.hp-option-card-active .hp-tx-link:visited {
+    color: #a7f3d0;
+}
+
+.hp-option-card-active .hp-tx-link:hover:not(:disabled) {
+    color: #ffffff;
+}
+
+.hp-option-card-active .hp-link-subtle,
+.hp-option-card-active .hp-link-subtle:visited,
+:root .hp-option-card-active a:where(:not([class*="hp-btn"]):not(.hp-tx-link):not(.hp-brand-link)),
+:root .hp-option-card-active a:where(:not([class*="hp-btn"]):not(.hp-tx-link):not(.hp-brand-link)):visited {
+    color: #bae6fd;
+}
+
+.hp-option-card-active .hp-link-subtle:hover:not(:disabled),
+:root .hp-option-card-active a:where(:not([class*="hp-btn"]):not(.hp-tx-link):not(.hp-brand-link)):hover {
+    color: #ffffff;
+}
+
+.hp-alert-warn .hp-link-subtle,
+.hp-alert-warn .hp-link-subtle:visited,
+.hp-alert-info .hp-link-subtle,
+.hp-alert-info .hp-link-subtle:visited,
+:root .hp-alert-warn a:where(:not([class*="hp-btn"]):not(.hp-tx-link):not(.hp-brand-link)),
+:root .hp-alert-warn a:where(:not([class*="hp-btn"]):not(.hp-tx-link):not(.hp-brand-link)):visited,
+:root .hp-alert-info a:where(:not([class*="hp-btn"]):not(.hp-tx-link):not(.hp-brand-link)),
+:root .hp-alert-info a:where(:not([class*="hp-btn"]):not(.hp-tx-link):not(.hp-brand-link)):visited {
+    color: #0369a1;
+}
+
+.hp-alert-warn .hp-link-subtle:hover:not(:disabled),
+.hp-alert-info .hp-link-subtle:hover:not(:disabled),
+:root .hp-alert-warn a:where(:not([class*="hp-btn"]):not(.hp-tx-link):not(.hp-brand-link)):hover,
+:root .hp-alert-info a:where(:not([class*="hp-btn"]):not(.hp-tx-link):not(.hp-brand-link)):hover {
+    color: #0c4a6e;
+}
+
+html.dark .hp-alert-warn .hp-link-subtle,
+html.dark .hp-alert-warn .hp-link-subtle:visited,
+html.dark .hp-alert-info .hp-link-subtle,
+html.dark .hp-alert-info .hp-link-subtle:visited,
+html.dark .hp-alert-warn a:where(:not([class*="hp-btn"]):not(.hp-tx-link):not(.hp-brand-link)),
+html.dark .hp-alert-warn a:where(:not([class*="hp-btn"]):not(.hp-tx-link):not(.hp-brand-link)):visited,
+html.dark .hp-alert-info a:where(:not([class*="hp-btn"]):not(.hp-tx-link):not(.hp-brand-link)),
+html.dark .hp-alert-info a:where(:not([class*="hp-btn"]):not(.hp-tx-link):not(.hp-brand-link)):visited {
+    color: #7dd3fc;
+}
+
+html.dark .hp-alert-warn .hp-link-subtle:hover:not(:disabled),
+html.dark .hp-alert-info .hp-link-subtle:hover:not(:disabled),
+html.dark .hp-alert-warn a:where(:not([class*="hp-btn"]):not(.hp-tx-link):not(.hp-brand-link)):hover,
+html.dark .hp-alert-info a:where(:not([class*="hp-btn"]):not(.hp-tx-link):not(.hp-brand-link)):hover {
+    color: #bae6fd;
+}
+
+/* Locked 4-Color Palette: override Tailwind amber utility used on password strength bar */
+.bg-amber-400,
+.bg-amber-500 {
+    background-color: var(--hp-link-secondary);
+}
+
+.hp-nav-pill {
+    padding: 0.0625rem 0.375rem;
+    font-size: 10px;
+    line-height: 1.2;
+}
+
+/* M8: 2-Tab WhatsApp Pairing Card Switcher (Locked 4-Color Palette) */
+.hp-wa-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.25rem;
+    padding: 0.25rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--hp-border);
+    background-color: var(--hp-surface);
+}
+
+.hp-wa-tab {
+    border-radius: 0.375rem;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--hp-text-muted);
+    background-color: transparent;
+    cursor: pointer;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.hp-wa-tab:hover {
+    color: var(--hp-text);
+}
+
+.hp-wa-tab-active {
+    background-color: var(--hp-btn-accent);
+    color: var(--hp-btn-accent-contrast);
+    box-shadow: var(--hp-shadow);
+}
+
+.hp-wa-tab-active:hover {
+    color: var(--hp-btn-accent-contrast);
+}
+
+.hp-wallet-connect-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    background-color: #18181b;
+    color: #ffffff;
+    border: 1px solid #27272a;
+    border-radius: 0.5rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.hp-wallet-connect-btn:hover:not(:disabled) {
+    background-color: #27272a;
+}
+
+html.dark .hp-wallet-connect-btn {
+    background-color: #fafafa;
+    color: #09090b;
+    border-color: #e4e4e7;
+}
+
+html.dark .hp-wallet-connect-btn:hover:not(:disabled) {
+    background-color: #e4e4e7;
 }

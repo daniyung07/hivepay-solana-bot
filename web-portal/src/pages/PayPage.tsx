@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router-dom';
 import {
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   KeyRound,
   Loader2,
@@ -36,6 +38,7 @@ export function PayPage({ pollar }: PayPageProps) {
   const [payError, setPayError] = useState('');
   const [directPayUrl, setDirectPayUrl] = useState('');
   const [showQrFallback, setShowQrFallback] = useState(false);
+  const [showOtherMethods, setShowOtherMethods] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -210,7 +213,7 @@ export function PayPage({ pollar }: PayPageProps) {
           {tx.memo && (
             <div className="flex flex-wrap justify-between gap-2 px-4 py-3">
               <dt className="text-slate-400">Memo</dt>
-              <dd className="text-slate-200">{tx.memo}</dd>
+              <dd className="text-slate-200">{tx.memo.replace(/\bHivePay\b/gi, 'Solabort')}</dd>
             </div>
           )}
         </dl>
@@ -254,54 +257,79 @@ export function PayPage({ pollar }: PayPageProps) {
         ) : !pollar.solanaAddress ? (
           <div className="mt-6 space-y-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
             <p className="text-sm font-medium text-slate-200">
-              Sign in to authorize this gasless transfer:
+              Complete this gasless Solana checkout in one tap:
             </p>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <button
+              type="button"
+              id="btn-pay-pollar-primary"
+              disabled={!pollar.configured}
+              onClick={() => pollar.openWalletModal().catch((e) => setPayError(String(e)))}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-5 py-3.5 text-base font-bold text-white shadow-sm transition hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <Wallet className="h-5 w-5" />
+              Continue &amp; Pay with Pollar
+            </button>
+
+            <div className="pt-1">
               <button
                 type="button"
-                disabled={!pollar.configured}
-                onClick={() => pollar.loginWithGoogle().catch((e) => setPayError(String(e)))}
-                className="flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-slate-200 disabled:opacity-45"
+                id="btn-toggle-other-methods"
+                aria-expanded={showOtherMethods}
+                onClick={() => setShowOtherMethods((prev) => !prev)}
+                className="flex w-full items-center justify-between rounded-lg border border-slate-800 bg-slate-900/70 px-3.5 py-2.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
               >
-                <KeyRound className="h-4 w-4" />
-                Login with Google
+                <span>Other payment methods (Solana Pay QR / Wallet)</span>
+                {showOtherMethods ? (
+                  <ChevronUp className="h-4 w-4 text-slate-400" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 text-slate-400" />
+                )}
               </button>
-              <button
-                type="button"
-                disabled={!pollar.configured}
-                onClick={() => pollar.openWalletModal().catch((e) => setPayError(String(e)))}
-                className="flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-45"
-              >
-                <Wallet className="h-4 w-4" />
-                Phantom / Solflare / Email
-              </button>
-              <button
-                type="button"
-                onClick={handleShowSolanaPayQr}
-                className="flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm font-semibold text-slate-100 hover:bg-slate-800"
-              >
-                <QrCode className="h-4 w-4 text-emerald-400" />
-                Solana Pay QR
-              </button>
-            </div>
-            {showQrFallback && directPayUrl && (
-              <div className="mt-3 flex flex-col items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/90 p-4 text-center">
-                <div className="rounded-xl bg-white p-2.5">
-                  <img
-                    src={buildBotApiUrl(`/api/qr-svg?data=${encodeURIComponent(directPayUrl)}&size=220`)}
-                    alt="Solana Pay QR Code"
-                    className="h-44 w-44 object-contain"
-                  />
+
+              {showOtherMethods && (
+                <div className="mt-3 space-y-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      id="btn-pay-solana-qr"
+                      onClick={handleShowSolanaPayQr}
+                      className="flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm font-semibold text-slate-100 hover:bg-slate-800"
+                    >
+                      <QrCode className="h-4 w-4 text-emerald-400" />
+                      Solana Pay QR
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-pay-google-direct"
+                      disabled={!pollar.configured}
+                      onClick={() => pollar.loginWithGoogle().catch((e) => setPayError(String(e)))}
+                      className="flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-slate-200 disabled:opacity-45"
+                    >
+                      <KeyRound className="h-4 w-4" />
+                      Google Direct
+                    </button>
+                  </div>
+                  {showQrFallback && directPayUrl && (
+                    <div className="flex flex-col items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/90 p-4 text-center">
+                      <div className="rounded-xl bg-white p-2.5">
+                        <img
+                          src={buildBotApiUrl(`/api/qr-svg?data=${encodeURIComponent(directPayUrl)}&size=220`)}
+                          alt="Solana Pay QR Code"
+                          className="h-44 w-44 object-contain"
+                        />
+                      </div>
+                      <a
+                        href={directPayUrl}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300 hover:underline"
+                      >
+                        Open directly in Phantom / Solflare
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    </div>
+                  )}
                 </div>
-                <a
-                  href={directPayUrl}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300 hover:underline"
-                >
-                  Open directly in Phantom / Solflare
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         ) : (
           <div className="mt-6 space-y-3">

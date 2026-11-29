@@ -1,7 +1,7 @@
 """
 routers/baileys_router.py
-Loopback-only internal HTTP bridge between Node.js `@whiskeysockets/baileys` workers
-and HivePay's Python commerce, OCR receipt, Pollar, Supabase, and ElevenLabs pipeline.
+Loopback-only internal HTTP bridge between Node.js WhatsApp bridge workers
+and Solabort's Python commerce, OCR receipt, Pollar, Supabase, and ElevenLabs pipeline.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ _CASUAL_GREETING_PHRASES = frozenset({
     "hi", "hello", "hey", "yo", "sup", "hola", "hii", "heyy",
     "good morning", "good afternoon", "good evening", "morning", "evening",
     "how far", "howfar", "how you doing", "how are you", "boss", "chief",
-    "start", "menu",
+    "menu",
 })
 
 
@@ -61,12 +61,30 @@ def _sender_is_ignored(ignored_raw: str, sender_phone: str, sender_jid: str, pus
     tokens = [t.strip().lower() for t in re.split(r"[,;\n\r]+", ignored_raw) if t.strip()]
     if not tokens:
         return False
+    sp_clean = (sender_phone or "").strip().lower().lstrip("@")
+    sj_clean = (sender_jid or "").strip().lower()
+    is_lid_jid = "@lid" in sj_clean
+    base_lid_jid = re.sub(r":\d+@lid$", "@lid", sj_clean) if is_lid_jid else ""
+    lid_digits = re.sub(r"\D", "", sj_clean.split("@", 1)[0].split(":", 1)[0]) if is_lid_jid else ""
+    is_lid_only = is_lid_jid and (not sp_clean or sp_clean.startswith("lid_"))
     s_digits = re.sub(r"\D", "", sender_phone or sender_jid or "")
     s_name = (push_name or "").strip().lower()
     for tok in tokens:
-        t_digits = re.sub(r"\D", "", tok)
-        if t_digits and len(t_digits) >= 7 and s_digits.endswith(t_digits[-10:]):
+        if sj_clean and (tok == sj_clean or (base_lid_jid and tok == base_lid_jid)):
             return True
+        if sp_clean and tok.lstrip("@") == sp_clean:
+            return True
+        if is_lid_jid and lid_digits and tok.lstrip("@") == f"lid_{lid_digits}":
+            return True
+        t_digits = re.sub(r"\D", "", tok)
+        if t_digits and len(t_digits) >= 7:
+            if is_lid_jid and lid_digits and t_digits == lid_digits:
+                return True
+            if is_lid_only:
+                if t_digits == s_digits:
+                    return True
+            elif s_digits.endswith(t_digits[-10:]):
+                return True
         if s_name and tok == s_name:
             return True
     return False
@@ -94,13 +112,13 @@ def _is_bot_reply(text: str) -> bool:
 
 
 def _require_internal_secret(request: Request) -> None:
-    """Allow only authenticated loopback calls from spawned Baileys worker processes."""
+    """Allow only authenticated loopback calls from spawned WhatsApp bridge worker processes."""
     if not is_local_loopback_request(request):
-        raise HTTPException(status_code=403, detail="Internal Baileys bridge is loopback-only.")
+        raise HTTPException(status_code=403, detail="Internal WhatsApp bridge is loopback-only.")
     provided = (request.headers.get("X-Baileys-Secret") or "").strip()
     expected = get_internal_secret()
     if not provided or not expected or not hmac.compare_digest(provided, expected):
-        raise HTTPException(status_code=401, detail="Invalid internal Baileys secret.")
+        raise HTTPException(status_code=401, detail="Invalid internal WhatsApp bridge secret.")
 
 
 class BaileysEventRequest(BaseModel):
@@ -110,6 +128,12 @@ class BaileysEventRequest(BaseModel):
     pid: Optional[int] = None
     pairing_code: Optional[str] = ""
     phone_jid: Optional[str] = ""
+    connected_phone: Optional[str] = ""
+    bot_phone: Optional[str] = ""
+    ws_open: Optional[bool] = None
+    ws_ready_state: Optional[int] = None
+    heartbeat_at: Optional[str] = ""
+    health_url: Optional[str] = ""
 
 
 class BaileysInboundRequest(BaseModel):
@@ -129,6 +153,18 @@ class BaileysPollarNotifiedRequest(BaseModel):
     tx_id: str
 
 
+def _extract_connected_phone(raw_phone: str, phone_jid: str) -> str:
+    cand = (raw_phone or "").strip()
+    if cand:
+        digits = "".join(ch for ch in cand if ch.isdigit())
+        return f"+{digits}" if digits else ""
+    if phone_jid:
+        bare = str(phone_jid).split("@")[0].split(":")[0]
+        digits = "".join(ch for ch in bare if ch.isdigit())
+        return f"+{digits}" if digits else ""
+    return ""
+
+
 @router.post("/api/internal/baileys/event")
 def api_baileys_event(req: BaileysEventRequest, request: Request):
     """Sync Baileys connection lifecycle events into SQLite/Supabase session state."""
@@ -138,6 +174,8 @@ def api_baileys_event(req: BaileysEventRequest, request: Request):
     acc = solana_db.get_merchant_by_id(mid)
     merchant = (acc or {}).get("merchant") or {}
     paths = get_session_manager().get_session_paths(mid)
+    extracted_phone = _extract_connected_phone(req.connected_phone or req.bot_phone or "", req.phone_jid or "")
+    conn_phone_arg: Optional[str] = "" if st == "DISCONNECTED" else (extracted_phone or None)
 
     solana_db.upsert_whatsapp_session(
         merchant_id=mid,
@@ -146,21 +184,22 @@ def api_baileys_event(req: BaileysEventRequest, request: Request):
         state_file=str(paths["state_file"]),
         qr_file=str(paths["qr_file"]),
         bound_phone=merchant.get("phone") or "unknown",
-        bound_email=merchant.get("email") or "unknown@hivepay.trade",
+        bound_email=merchant.get("email") or "unknown@solabort.trade",
         bound_wallet=merchant.get("wallet") or "",
         wallet_type=merchant.get("wallet_type") or "non_custodial",
         status=st,
         pid=req.pid,
-        last_error=req.message if st == "OFFLINE" else None,
+        last_error=req.message if st in ("OFFLINE", "RECONNECTING") else None,
+        connected_phone=conn_phone_arg,
     )
-    if st == "ONLINE":
+    if st == "ONLINE" and (req.ws_open is not False):
         solana_db.mark_merchant_wa_connected(mid)
-    return {"ok": True, "status": st}
+    return {"ok": True, "status": st, "connected_phone": extracted_phone if st != "DISCONNECTED" else ""}
 
 
 @router.post("/api/internal/baileys/inbound")
 def api_baileys_inbound(req: BaileysInboundRequest, request: Request):
-    """Route inbound Baileys messages/receipts through OCR, commands, AI, and ElevenLabs TTS."""
+    """Route inbound WhatsApp bridge messages/receipts through OCR, commands, AI, and ElevenLabs TTS."""
     _require_internal_secret(request)
     mid = int(req.merchant_id)
     _, live_settings = command_router._resolve_active_merchant_context(mid)
@@ -180,40 +219,24 @@ def api_baileys_inbound(req: BaileysInboundRequest, request: Request):
         if not req.is_self_chat and not is_explicit_cmd:
             return {"reply_text": None}
 
-    # Build canonical sender handle (+234... prefixed with @ when needed)
+    # Build canonical sender handle (+234... or @lid_<digits> prefixed with @ when needed)
     raw_phone = (req.sender_phone or "").strip()
+    jid_src = (req.sender_jid or req.remote_jid or "").strip()
     if not raw_phone:
-        bare = (req.sender_jid or req.remote_jid or "").split("@")[0].split(":")[0]
+        bare = jid_src.split("@")[0].split(":")[0]
         digits = "".join(ch for ch in bare if ch.isdigit())
-        raw_phone = f"+{digits}" if digits else (req.push_name or "User").strip()
+        if "@lid" in jid_src.lower() and digits:
+            raw_phone = f"lid_{digits}"
+        elif digits:
+            raw_phone = f"+{digits}"
+        else:
+            raw_phone = (req.push_name or "User").strip()
     sender_handle = raw_phone if raw_phone.startswith("@") else f"@{raw_phone}"
 
     ignored_raw = str(live_settings.get("ignored_contacts") or "").strip()
-    if ignored_raw and not req.is_self_chat and not is_explicit_cmd:
-        if _sender_is_ignored(ignored_raw, raw_phone, req.sender_jid, req.push_name):
-            return {"reply_text": None}
-
-    if raw_text and not req.from_me:
-        try:
-            solana_db.add_chat_turn(sender_handle, "user", raw_text, merchant_id=mid)
-            from routers import realtime
-            import push_engine
-
-            realtime.notify_merchant_stream(mid)
-            if live_settings.get("enable_chrome_notifications", True):
-                push_engine.send_web_push_async(
-                    mid,
-                    {
-                        "kind": "incoming_message",
-                        "title": f"WhatsApp: {raw_phone}",
-                        "body": raw_text[:180],
-                        "url": "/dashboard/transfers",
-                        "tag": f"hivepay-msg-{mid}",
-                        "requireInteraction": False,
-                    },
-                )
-        except Exception:
-            pass
+    if ignored_raw and not req.is_self_chat and not req.from_me:
+        if _sender_is_ignored(ignored_raw, req.sender_phone or raw_phone, jid_src, req.push_name):
+            return {"reply_text": None, "ignored": True}
 
     reply_result = None
 
@@ -264,53 +287,100 @@ def api_baileys_inbound(req: BaileysInboundRequest, request: Request):
 
         if not reply_result or not reply_result.get("reply_text"):
             greeting_mode = str(live_settings.get("greeting_mode") or "smart_welcome").strip().lower()
-            bot_name = (live_settings.get("bot_display_name") or "HivePay").strip() or "HivePay"
+            bot_name = (live_settings.get("bot_display_name") or "Solabort").strip() or "Solabort"
+            handled_smart_welcome = False
             if not is_explicit_cmd and _is_casual_greeting(raw_text) and not req.is_self_chat:
                 if req.is_group and greeting_mode != "full_bot_menu":
-                    return {"reply_text": None}
-                known_user = None
-                try:
-                    known_user = solana_db.get_user(clean_sender or sender_handle)
-                except Exception:
+                    pass
+                else:
                     known_user = None
-                if not known_user:
-                    if greeting_mode == "prefix_only":
-                        return {"reply_text": None}
-                    if greeting_mode == "smart_welcome":
-                        c_key = f"{mid}:{clean_sender or sender_handle}"
-                        now_ts = time.time()
-                        last_ts = _RECENT_GREETING_AT.get(c_key, 0.0)
-                        if (now_ts - last_ts) < 6 * 3600:
-                            return {"reply_text": None}
-                        if len(_RECENT_GREETING_AT) > 2000:
-                            _RECENT_GREETING_AT.clear()
-                        _RECENT_GREETING_AT[c_key] = now_ts
-                        hybrid_msg = (
-                            f"👋 Hi! Thanks for messaging *{bot_name}*.\n\n"
-                            "• If you're here for Solana orders or crypto, type `!help` or `!buy 0.1`.\n"
-                            "• Otherwise, just send your message and I'll reply personally shortly!"
-                        )
-                        _RECENT_BOT_REPLIES.append(" ".join(hybrid_msg.split())[:80])
-                        return {"reply_text": hybrid_msg, "voice_file_path": None, "typing_delay_ms": random.randint(900, 1500)}
+                    try:
+                        known_user = solana_db.get_user(clean_sender or sender_handle)
+                    except Exception:
+                        known_user = None
+                    if not known_user:
+                        if greeting_mode == "prefix_only":
+                            handled_smart_welcome = True
+                        elif greeting_mode == "smart_welcome":
+                            handled_smart_welcome = True
+                            c_key = f"{mid}:{clean_sender or sender_handle}"
+                            now_ts = time.time()
+                            last_ts = _RECENT_GREETING_AT.get(c_key, 0.0)
+                            if (now_ts - last_ts) >= 6 * 3600:
+                                if len(_RECENT_GREETING_AT) > 2000:
+                                    _RECENT_GREETING_AT.clear()
+                                _RECENT_GREETING_AT[c_key] = now_ts
+                                hybrid_msg = (
+                                    f"👋 Hi! Thanks for messaging *{bot_name}*.\n\n"
+                                    "• If you're here for Solana orders or crypto, say *\"Buy 0.1 SOL\"* or *\"Help\"*.\n"
+                                    "• Otherwise, just send your message and I'll reply personally shortly!"
+                                )
+                                _RECENT_BOT_REPLIES.append(" ".join(hybrid_msg.split())[:80])
+                                reply_result = {
+                                    "reply_text": hybrid_msg,
+                                    "voice_file": None,
+                                    "is_casual_greeting": True,
+                                    "typing_delay_ms": random.randint(900, 1500),
+                                }
 
-            if raw_text.startswith("!") or raw_text.startswith("/"):
-                cmd = raw_text
-            elif allow_ai:
-                cmd = _get_ai_agent().parse_intent(
-                    sender_handle,
-                    raw_text,
-                    sol_naira_rate=live_settings.get("sol_naira_rate"),
-                )
-            else:
-                cmd = None
-
-            if cmd:
-                if cmd.startswith("!") or cmd.startswith("/"):
-                    reply_result = command_router.handle_command(
-                        sender_handle, cmd, merchant_id=mid
+            if not handled_smart_welcome and not (req.is_group and not is_explicit_cmd and _is_casual_greeting(raw_text)):
+                if raw_text.startswith("!") or raw_text.startswith("/"):
+                    cmd = raw_text
+                elif _is_casual_greeting(raw_text) and (req.is_self_chat or greeting_mode == "full_bot_menu"):
+                    cmd = "!start"
+                elif allow_ai:
+                    cmd = _get_ai_agent().parse_intent(
+                        sender_handle,
+                        raw_text,
+                        sol_naira_rate=live_settings.get("sol_naira_rate"),
+                        merchant_id=mid,
+                        settings=live_settings,
                     )
                 else:
-                    reply_result = {"reply_text": cmd, "voice_file": None}
+                    cmd = None
+
+                if cmd:
+                    if cmd.startswith("!") or cmd.startswith("/"):
+                        reply_result = command_router.handle_command(
+                            sender_handle, cmd, merchant_id=mid
+                        )
+                    else:
+                        reply_result = {"reply_text": cmd, "voice_file": None}
+
+    is_casual = bool(reply_result and reply_result.get("is_casual_greeting"))
+    is_commerce_or_bot = bool(
+        req.image_base64
+        or is_explicit_cmd
+        or (
+            not is_casual
+            and reply_result
+            and (reply_result.get("reply_text") or reply_result.get("chrome_notified"))
+        )
+    )
+    notify_all_chats = bool(live_settings.get("notify_all_incoming_chats", False))
+    allow_order_alerts = bool(live_settings.get("enable_chrome_notifications", True))
+
+    if raw_text and not req.from_me and (is_commerce_or_bot or notify_all_chats):
+        try:
+            solana_db.add_chat_turn(sender_handle, "user", raw_text, merchant_id=mid)
+            from routers import realtime
+            import push_engine
+
+            realtime.notify_merchant_stream(mid)
+            if (is_commerce_or_bot and allow_order_alerts) or notify_all_chats:
+                push_engine.send_web_push_async(
+                    mid,
+                    {
+                        "kind": "incoming_message",
+                        "title": f"WhatsApp: {raw_phone}",
+                        "body": raw_text[:180],
+                        "url": "/dashboard/transfers",
+                        "tag": f"solabort-msg-{mid}",
+                        "requireInteraction": False,
+                    },
+                )
+        except Exception:
+            pass
 
     if not reply_result or not reply_result.get("reply_text"):
         return {"reply_text": None}
@@ -321,7 +391,7 @@ def api_baileys_inbound(req: BaileysInboundRequest, request: Request):
 
     _RECENT_BOT_REPLIES.append(" ".join(reply_text.split())[:80])
     try:
-        solana_db.add_chat_turn(sender_handle, "bot", reply_text)
+        solana_db.add_chat_turn(sender_handle, "bot", reply_text, merchant_id=mid)
     except Exception:
         pass
 
@@ -331,7 +401,7 @@ def api_baileys_inbound(req: BaileysInboundRequest, request: Request):
     return {
         "reply_text": reply_text,
         "voice_file_path": voice_path,
-        "typing_delay_ms": random.randint(1100, 1900),
+        "typing_delay_ms": int(reply_result.get("typing_delay_ms") or random.randint(1100, 1900)),
     }
 
 

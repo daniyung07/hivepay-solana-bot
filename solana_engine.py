@@ -673,7 +673,7 @@ def build_solana_pay_url(
     recipient_pubkey_str: Union[str, Pubkey],
     amount_sol: float,
     reference_pubkey_str: Optional[Union[str, Pubkey]] = None,
-    label: str = "HivePay Solana Bot",
+    label: str = "Solabort Solana Bot",
     message: str = "",
     spl_token: Optional[str] = None,
 ) -> str:
@@ -740,7 +740,7 @@ def build_unsigned_transfer(
         recipient_pubkey_str=recipient_pk,
         amount_sol=amount_sol,
         reference_pubkey_str=reference_pubkey,
-        label="HivePay Solana Bot",
+        label="Solabort Solana Bot",
         message=memo or f"Send {amount_sol:g} SOL",
     )
 

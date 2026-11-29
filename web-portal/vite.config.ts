@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 
 function runtimeEnvDevPlugin() {
   return {
-    name: 'hivepay-dev-env-config',
+    name: 'solabort-dev-env-config',
     configureServer(server: {
       middlewares: {
         use: (
@@ -18,7 +18,7 @@ function runtimeEnvDevPlugin() {
     }) {
       server.middlewares.use('/env-config.js', (_req, res) => {
         res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-        res.end('window.__HIVEPAY_ENV__ = {};');
+        res.end('window.__SOLABORT_ENV__ = window.__HIVEPAY_ENV__ = {};');
       });
     },
   };

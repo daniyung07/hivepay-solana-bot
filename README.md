@@ -1,8 +1,8 @@
-# HivePay on WhatsApp — Autonomous Solana Commerce & Payment Hub
+# Solabort on WhatsApp — Autonomous Solana Commerce & Payment Hub
 
 > **Turn any WhatsApp number into a borderless Solana storefront, escrow engine, and merchant control plane.**
 
-Two billion people communicate and transact on WhatsApp every day, yet Web3 still forces everyday buyers and merchants through seed phrases, RPC nodes, and complex browser dApps. **HivePay** bridges local banking (Paystack / OPay / NUBAN) to sub-second Solana settlement directly inside WhatsApp — paired with an isolated multi-tenant merchant web dashboard.
+Two billion people communicate and transact on WhatsApp every day, yet Web3 still forces everyday buyers and merchants through seed phrases, RPC nodes, and complex browser dApps. **Solabort** bridges local banking (Paystack / OPay / NUBAN) to sub-second Solana settlement directly inside WhatsApp — paired with an isolated multi-tenant merchant web dashboard.
 
 ---
 
@@ -21,7 +21,7 @@ Two billion people communicate and transact on WhatsApp every day, yet Web3 stil
 - **3-Mode Naira-to-Solana Settlement Routing**
   1. **Own Paystack Key:** Instant automated Paystack checkout + HMAC-verified SOL release.
   2. **Own OPay / Manual DM Lock:** Anti-fraud protection keeping SOL locked against fake screenshots or `!paid` until you explicitly run `!confirm <id>`.
-  3. **HivePay T+1 Paystack Hold:** Buyers pay via platform Paystack checkout while Naira proceeds settle T+1 to your verified Nigerian NUBAN bank/OPay account.
+  3. **Solabort T+1 Paystack Hold:** Buyers pay via platform Paystack checkout while Naira proceeds settle T+1 to your verified Nigerian NUBAN bank/OPay account.
   - Backed by multimodal AI vision + **Zero-Token Local OCR fallback** for offline receipt reference extraction.
 - **Trustless On-Chain Task Escrows (`!bounty`)**
   - Locks bounty funds in dedicated temporary escrow keypairs enforcing Solana's `0.002 SOL` rent-exemption floor, and drains cleanly to winners minus network fees on `!done <id>`.
@@ -55,8 +55,8 @@ Open `http://127.0.0.1:8000/dashboard`, create an account, pair WhatsApp via **W
 ### 2. Docker Deployment
 
 ```bash
-docker build -t hivepay-whatsapp .
-docker run -p 8000:8000 --env-file .env hivepay-whatsapp
+docker build -t solabort-whatsapp .
+docker run -p 8000:8000 --env-file .env solabort-whatsapp
 ```
 
 The container bundles Python `3.11`, Node.js `20`, and `@whiskeysockets/baileys` (without Chromium overhead) and boots `start_cloud.py`.

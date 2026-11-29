@@ -5,6 +5,8 @@ Public configuration and Pollar/Supabase wallet & transaction bridge endpoints.
 
 from __future__ import annotations
 
+import re
+
 from fastapi import APIRouter, HTTPException, Request
 
 import command_router
@@ -75,13 +77,23 @@ async def api_pollar_connect(request: Request):
     return {"success": True, "user": saved}
 
 
+def _clean_pollar_tx(tx: dict) -> dict:
+    if not isinstance(tx, dict):
+        return tx
+    memo = str(tx.get("memo") or "")
+    if "hivepay" in memo.lower():
+        cleaned = re.sub(r"\bHivePay\b", "Solabort", memo, flags=re.IGNORECASE)
+        return {**tx, "memo": cleaned}
+    return tx
+
+
 @router.get("/api/pollar/tx/{tx_id}")
 def api_pollar_get_tx(tx_id: str):
     """Fetch a pending/confirmed Pollar payment intent (fallback & health bridge)."""
     tx = supabase_bridge.get_pollar_transaction(tx_id)
     if not tx:
         raise HTTPException(status_code=404, detail="Transaction not found.")
-    return {"success": True, "transaction": tx}
+    return {"success": True, "transaction": _clean_pollar_tx(tx)}
 
 
 @router.post("/api/pollar/tx/{tx_id}/confirm")
@@ -144,7 +156,8 @@ async def api_pollar_prepare_direct_tx(tx_id: str, request: Request):
     recipient = str(tx.get("recipient_address") or "").strip()
     amt = float(tx.get("amount") or 0.0)
     tok = str(tx.get("token") or "SOL").strip().upper()
-    memo = str(tx.get("memo") or f"HivePay Pollar Checkout {tx_id}").strip()
+    raw_memo = str(tx.get("memo") or f"Solabort Pollar Checkout {tx_id}").strip()
+    memo = re.sub(r"\bHivePay\b", "Solabort", raw_memo, flags=re.IGNORECASE)
 
     if not solana_engine.is_valid_pubkey(recipient):
         raise HTTPException(status_code=400, detail="Invalid recipient Solana wallet address.")
@@ -171,7 +184,7 @@ async def api_pollar_prepare_direct_tx(tx_id: str, request: Request):
     pay_url = solana_engine.build_solana_pay_url(
         recipient_pubkey_str=recipient,
         amount_sol=amt if tok == "SOL" else None,
-        label="HivePay Checkout",
+        label="Solabort Checkout",
         message=memo,
     )
     if tok == "USDC":

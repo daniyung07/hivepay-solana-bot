@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>HivePay | Solana WhatsApp Commerce</title>
+    <title>Solabort | Solana WhatsApp Commerce</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.ico">
     <script>
         (function () {
@@ -41,12 +41,13 @@
                 </button>
 
                 <svg class="h-7 w-7 shrink-0" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-                    <rect width="28" height="28" rx="7" fill="#059669" />
-                    <path d="M15.4 6.5L8.8 15h4.7l-.9 6.5L19.2 13h-4.7l.9-6.5z" fill="#ffffff" />
+                    <rect width="28" height="28" rx="7" fill="#047857" />
+                    <path d="M19.5 8.5H12.2C10.16 8.5 8.5 10.16 8.5 12.2C8.5 14.24 10.16 15.9 12.2 15.9H15.8C16.85 15.9 17.7 16.75 17.7 17.8C17.7 18.85 16.85 19.7 15.8 19.7H8.5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+                    <circle cx="19.5" cy="8.5" r="1.4" fill="#a7f3d0" />
                 </svg>
 
                 <div class="flex items-baseline gap-2 min-w-0">
-                    <h1 class="text-[15px] font-semibold tracking-tight leading-tight hp-text truncate max-w-[135px] sm:max-w-[220px] md:max-w-[300px]" id="brand-title">HivePay</h1>
+                    <span class="text-[15px] font-semibold tracking-tight leading-tight hp-text truncate max-w-[135px] sm:max-w-[220px] md:max-w-[300px]" id="brand-title">Solabort</span>
                     <span id="header-cluster-badge" class="mono text-[11px] font-medium shrink-0 whitespace-nowrap hp-text-muted">Devnet</span>
                 </div>
             </div>
@@ -78,6 +79,7 @@
                                     class="hp-link-subtle text-[11px]">Mark Read</button>
                             </div>
                         </div>
+                        <div id="notif-popover-perm-note" class="hidden border-b hp-divider px-3.5 py-2 text-[11px] hp-info-text"></div>
                         <div id="notif-popover-list" class="hp-notif-popover-list text-xs">
                             <div class="hp-notif-item hp-text-muted">No incoming messages or alerts yet.</div>
                         </div>
@@ -97,14 +99,18 @@
                     </svg>
                 </button>
 
-                <div id="nav-guest-badge" class="flex items-center">
-                    <span class="text-xs font-medium hp-text-muted px-2">Signed Out</span>
+                <div id="nav-guest-badge" class="flex items-center gap-2">
+                    <span class="hidden sm:inline text-xs font-medium hp-text-muted px-1">Signed Out</span>
+                    <button type="button" id="btn-header-signin" onclick="openAuthModal('login')"
+                        class="btn-snap hp-btn-primary hp-header-signin-btn h-8 px-3 text-xs whitespace-nowrap">
+                        Sign In
+                    </button>
                 </div>
 
                 <div id="nav-user-badge" style="display:none" class="hidden flex items-center gap-2">
                     <button type="button" onclick="navigatePage('account')" class="hidden sm:flex items-center gap-2 rounded-lg px-2.5 py-1 text-xs hover:underline">
                         <span class="hp-dot hp-dot-accent"></span>
-                        <span id="nav-user-name" class="font-medium hp-text">Merchant</span>
+                        <span id="nav-user-name" class="font-medium hp-text">Account</span>
                         <span id="nav-user-phone-sep" class="hp-text-muted">&middot;</span>
                         <span id="nav-user-phone" class="mono text-[11px] hp-text-muted"></span>
                     </button>
@@ -125,11 +131,105 @@
     </div>
 
     <!-- ==================================================================== -->
-    <!-- LOGGED-OUT VIEW: COMPACT ABOVE-THE-FOLD AUTH                         -->
+    <!-- LOGGED-OUT VIEW: SHOWCASE LANDING PAGE                               -->
     <!-- ==================================================================== -->
-    <div id="view-auth" class="mx-auto max-w-[400px] px-4 py-6">
-        <section class="hp-card p-6 space-y-4">
-            <div id="auth-status-banner" aria-live="polite" class="hidden hp-toast rounded-lg px-3.5 py-2.5 text-xs font-medium hp-alert-accent"></div>
+    <section id="view-landing" class="hp-landing" aria-label="Solabort Showcase">
+        <div class="hp-landing-container">
+            <div class="hp-hero-grid">
+                <div class="hp-hero-copy">
+                    <div class="hp-landing-pill">
+                        <span class="hp-dot hp-dot-accent"></span>
+                        <span>WhatsApp Solana Payments</span>
+                    </div>
+                    <h1 class="hp-hero-title">Instant Solana payments inside WhatsApp chat.</h1>
+                    <p class="hp-hero-subtitle">Chat with the Solabort bot on WhatsApp, or sign in to the portal.</p>
+                    <div class="hp-hero-actions">
+                        <a id="btn-hero-try-bot" href="https://wa.me/2349134105732?text=Hi%20Solabort%2C%20I%20want%20to%20start" target="_blank" rel="noopener noreferrer"
+                            class="btn-snap hp-btn-primary hp-hero-cta">
+                            <span>Try Bot on WhatsApp</span>
+                        </a>
+                        <button type="button" id="btn-hero-signin" onclick="openAuthModal('login')"
+                            class="btn-snap hp-btn-secondary hp-hero-cta">
+                            <span>Sign In</span>
+                        </button>
+                    </div>
+                    <p class="hp-hero-note">Free web transfers for students, with merchant WhatsApp bots.</p>
+                </div>
+
+                <div class="hp-hero-preview">
+                    <div id="landing-phone-preview" tabindex="-1" class="hp-phone-frame" aria-label="Interactive WhatsApp payment preview">
+                        <div class="hp-phone-notch" aria-hidden="true"></div>
+                        <div class="hp-phone-statusbar">
+                            <span class="mono">9:41</span>
+                            <span>5G &middot; 100%</span>
+                        </div>
+                        <div class="hp-wa-header">
+                            <div class="hp-wa-avatar" aria-hidden="true">SB</div>
+                            <div class="min-w-0 flex-1">
+                                <div class="hp-wa-name">Solabort Bot</div>
+                                <div class="hp-wa-status">Online &middot; WhatsApp Live</div>
+                            </div>
+                            <span id="preview-cluster-label" class="mono hp-badge hp-badge-accent text-[10px]">Devnet</span>
+                        </div>
+                        <div class="hp-wa-pills" role="tablist" aria-label="Sample WhatsApp messages">
+                            <button type="button" class="hp-wa-pill hp-wa-pill-active hp-preview-pill-active" data-preview-scenario="buy" aria-pressed="true" onclick="selectPreviewScenario('buy')">Buy 0.1 SOL</button>
+                            <button type="button" class="hp-wa-pill" data-preview-scenario="balance" aria-pressed="false" onclick="selectPreviewScenario('balance')">Balance</button>
+                            <button type="button" class="hp-wa-pill" data-preview-scenario="send" aria-pressed="false" onclick="selectPreviewScenario('send')">Send SOL</button>
+                            <button type="button" class="hp-wa-pill" data-preview-scenario="faucet" aria-pressed="false" onclick="selectPreviewScenario('faucet')">Test SOL</button>
+                            <button type="button" class="hp-wa-pill" data-preview-scenario="help" aria-pressed="false" onclick="selectPreviewScenario('help')">Help</button>
+                        </div>
+                        <div id="preview-chat-log" class="hp-wa-messages" aria-live="polite">
+                            <div class="hp-wa-msg-user mono">Buy 0.1 SOL</div>
+                            <div class="hp-wa-msg-bot">
+                                <div class="hp-wa-msg-title">Order Created</div>
+                                <div class="hp-wa-msg-body">Pay 0.1 SOL at solabort.vercel.app/pay/ord_sb8421 for instant confirmation.</div>
+                                <div class="hp-wa-msg-meta mono">Solana TX &middot; Devnet &middot; 5xKp...9mQz</div>
+                            </div>
+                        </div>
+                        <div class="hp-wa-composer">
+                            <span id="landing-wa-cmd-preview" class="mono hp-wa-composer-input">Buy 0.1 SOL</span>
+                            <button type="button" id="btn-preview-replay" onclick="replayPreviewScenario()"
+                                class="btn-snap hp-wa-send-btn" aria-label="Replay WhatsApp chat">Replay</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="landing-metrics" class="hp-metrics-grid">
+                <div class="hp-card hp-metric-card">
+                    <div class="mono tabular-nums hp-metric-value">&lt; 400ms</div>
+                    <div class="hp-metric-label">Solana Finality</div>
+                    <p class="hp-metric-desc">Confirm SOL and USDC orders in one chat reply.</p>
+                </div>
+                <div class="hp-card hp-metric-card">
+                    <div class="mono tabular-nums hp-metric-value">2 Tiers</div>
+                    <div class="hp-metric-label">Web &amp; Merchant Bot</div>
+                    <p class="hp-metric-desc">Use web transfers free, or pair a merchant WhatsApp bot.</p>
+                </div>
+                <div class="hp-card hp-metric-card">
+                    <div class="mono tabular-nums hp-metric-value">3 Rails</div>
+                    <div class="hp-metric-label">SOL, USDC &amp; NGN</div>
+                    <p class="hp-metric-desc">Accept crypto links or settle straight to Nigerian banks.</p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ==================================================================== -->
+    <!-- AUTH MODAL (WRAPPING #view-auth & ALL AUTH FORM IDS)                 -->
+    <!-- ==================================================================== -->
+    <div id="auth-modal" class="hp-modal-backdrop hp-auth-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title" aria-hidden="true" hidden
+        onclick="if(event.target===this){closeAuthModal(true);}">
+        <div id="view-auth" class="hp-auth-dialog">
+            <section class="hp-card p-5 sm:p-6 space-y-4">
+                <div class="flex items-center justify-between gap-2">
+                    <span id="auth-modal-title" class="text-xs font-semibold hp-text-secondary">Solabort Web Portal</span>
+                    <button type="button" id="btn-close-auth-modal" onclick="closeAuthModal(true)"
+                        aria-label="Close Auth Modal" class="btn-snap hp-icon-btn hp-modal-close-btn">
+                        &times;
+                    </button>
+                </div>
+                <div id="auth-status-banner" aria-live="polite" class="hidden hp-toast rounded-lg px-3.5 py-2.5 text-xs font-medium hp-alert-accent"></div>
 
             <div class="grid grid-cols-2 gap-1 rounded-lg p-1 text-xs font-semibold hp-subcard">
                 <button type="button" id="tab-reg" onclick="switchAuthTab('reg')"
@@ -144,7 +244,12 @@
 
             <!-- Sign-Up Form -->
             <div id="form-register" class="space-y-3">
-                <h2 class="text-base font-semibold tracking-tight hp-text">Create your HivePay account</h2>
+                <h2 class="text-base font-semibold tracking-tight hp-text">Create your Solabort account</h2>
+
+                <button type="button" id="btn-wallet-register" onclick="connectWalletAuth('reg')"
+                    class="btn-snap hp-wallet-connect-btn h-10 w-full px-3 text-xs">
+                    <span>Connect Wallet (Phantom / Solflare)</span>
+                </button>
 
                 <button type="button" id="btn-google-register" onclick="startGoogleAuth('reg')"
                     class="btn-snap hp-btn-secondary h-9 w-full px-3 text-xs">
@@ -182,9 +287,9 @@
                             Verified
                         </span>
                     </div>
-                    <div class="grid grid-cols-[6.75rem_1fr] gap-2 sm:flex">
+                    <div class="hp-reg-phone-row">
                         <select id="reg-country-code" onchange="onRegPhoneInputChange()" aria-label="Country Calling Code"
-                            class="hp-input mono h-9 w-full px-2 text-xs sm:w-28 sm:shrink-0">
+                            class="hp-input mono h-9 px-2 text-xs">
                             <option value="+234" selected>+234 NG</option>
                             <option value="+233">+233 GH</option>
                             <option value="+254">+254 KE</option>
@@ -194,9 +299,9 @@
                             <option value="+971">+971 AE</option>
                         </select>
                         <input id="reg-phone" type="tel" autocomplete="tel" oninput="onRegPhoneInputChange()" placeholder="8142397718"
-                            class="hp-input mono h-9 min-w-0 w-full px-3 text-sm sm:flex-1">
+                            class="hp-input mono h-9 min-w-0 flex-1 px-3 text-sm">
                         <button type="button" id="btn-send-phone-otp" onclick="sendPhoneVerificationCode()"
-                            class="btn-snap hp-btn-secondary col-span-2 h-9 px-3 text-xs sm:col-span-1 sm:w-auto sm:shrink-0">
+                            class="hidden btn-snap hp-btn-secondary h-9 px-3 text-xs">
                             Verify
                         </button>
                     </div>
@@ -242,12 +347,12 @@
 
                 <div class="space-y-1.5 border-t hp-divider pt-2.5">
                     <div class="flex items-center justify-between">
-                        <span class="text-xs font-medium hp-text-secondary">WhatsApp Engine</span>
-                        <span class="mono hp-badge hp-badge-accent text-[10px]">Baileys Protocol</span>
+                        <span class="text-xs font-medium hp-text-secondary">WhatsApp Connection</span>
+                        <span class="mono hp-badge hp-badge-accent text-[10px]">Encrypted Session</span>
                     </div>
                     <div id="reg-engine-baileys" class="hp-engine-card hp-engine-card-active px-2.5 py-2 text-left text-xs">
-                        <div class="font-semibold hp-text">Baileys Protocol Socket (Active)</div>
-                        <div class="mt-0.5 text-[10px] hp-text-muted">Instant QR · 8-digit pairing · Preserves unread phone notifications (Selenium disabled)</div>
+                        <div class="font-semibold hp-text">Solabort Cloud Bridge (Active)</div>
+                        <div class="mt-0.5 text-[10px] hp-text-muted">Instant QR &middot; 8-digit pairing &middot; Preserves unread phone notifications</div>
                     </div>
                 </div>
 
@@ -273,7 +378,12 @@
 
             <!-- Sign-In Form -->
             <div id="form-login" class="hidden space-y-4">
-                <h2 class="text-base font-semibold tracking-tight hp-text">Sign in to HivePay</h2>
+                <h2 class="text-base font-semibold tracking-tight hp-text">Sign in to Solabort</h2>
+
+                <button type="button" id="btn-wallet-login" onclick="connectWalletAuth('login')"
+                    class="btn-snap hp-wallet-connect-btn h-10 w-full px-3 text-xs">
+                    <span>Connect Wallet (Phantom / Solflare)</span>
+                </button>
 
                 <button type="button" id="btn-google-login" onclick="startGoogleAuth('login')"
                     class="btn-snap hp-btn-secondary h-10 w-full px-3 text-xs">
@@ -321,7 +431,7 @@
                 </button>
 
                 <p class="text-center text-xs hp-text-muted">
-                    New to HivePay?
+                    New to Solabort?
                     <button type="button" onclick="switchAuthTab('reg')" class="font-semibold hp-accent-text hover:underline">Create an account</button>
                 </p>
             </div>
@@ -384,6 +494,7 @@
                 </p>
             </div>
         </section>
+        </div>
     </div>
 
     <!-- ==================================================================== -->
@@ -403,7 +514,7 @@
                 </div>
 
                 <div>
-                    <p class="px-2.5 pb-1.5 text-[11px] font-medium hp-text-muted">Workspace</p>
+                    <p class="px-2.5 pb-1.5 text-[11px] font-medium hp-text-muted">Personal</p>
                     <div class="space-y-0.5">
                         <button type="button" id="nav-overview" onclick="navigatePage('overview')"
                             class="btn-snap hp-nav-item menu-item-active flex w-full items-center justify-between rounded-lg px-2.5 text-left text-[13px]">
@@ -414,31 +525,6 @@
                                 <span>Overview</span>
                             </span>
                         </button>
-                        <button type="button" id="nav-whatsapp" onclick="navigatePage('whatsapp')"
-                            class="btn-snap hp-nav-item flex w-full items-center justify-between rounded-lg px-2.5 text-left text-[13px]">
-                            <span class="flex items-center gap-2.5">
-                                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
-                                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
-                                </svg>
-                                <span>WhatsApp QR</span>
-                            </span>
-                            <span id="menu-wa-dot" class="hp-dot hp-dot-muted"></span>
-                        </button>
-                        <button type="button" id="nav-playground" onclick="navigatePage('playground')"
-                            class="btn-snap hp-nav-item flex w-full items-center justify-between rounded-lg px-2.5 text-left text-[13px]">
-                            <span class="flex items-center gap-2.5">
-                                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
-                                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
-                                </svg>
-                                <span>Bot Playground</span>
-                            </span>
-                        </button>
-                    </div>
-                </div>
-
-                <div>
-                    <p class="px-2.5 pb-1.5 text-[11px] font-medium hp-text-muted">Payments</p>
-                    <div class="space-y-0.5">
                         <button type="button" id="nav-wallet" onclick="navigatePage('wallet')"
                             class="btn-snap hp-nav-item flex w-full items-center justify-between rounded-lg px-2.5 text-left text-[13px]">
                             <span class="flex items-center gap-2.5">
@@ -457,39 +543,18 @@
                                 <span id="nav-transfers-label">Deposit &amp; Withdraw</span>
                             </span>
                         </button>
-                        <button type="button" id="nav-paystack" onclick="navigatePage('paystack')"
-                            class="btn-snap hp-nav-item flex w-full items-center justify-between rounded-lg px-2.5 text-left text-[13px]">
-                            <span class="flex items-center gap-2.5">
-                                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
-                                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                                </svg>
-                                <span>Paystack &amp; OPay</span>
-                            </span>
-                        </button>
-                    </div>
-                </div>
-
-                <div>
-                    <p class="px-2.5 pb-1.5 text-[11px] font-medium hp-text-muted">Settings</p>
-                    <div class="space-y-0.5">
-                        <button type="button" id="nav-options" onclick="navigatePage('options')"
-                            class="btn-snap hp-nav-item flex w-full items-center justify-between rounded-lg px-2.5 text-left text-[13px]">
-                            <span class="flex items-center gap-2.5">
-                                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
-                                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
-                                </svg>
-                                <span>Bot Options</span>
-                            </span>
-                        </button>
-                        <button type="button" id="nav-license" onclick="navigatePage('license')"
-                            class="btn-snap hp-nav-item flex w-full items-center justify-between rounded-lg px-2.5 text-left text-[13px]">
-                            <span class="flex items-center gap-2.5">
-                                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
-                                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 5v2m0 4v2m0 4v2M5 5a2 2 0 00-2 2v3a2 2 0 110 4v3a2 2 0 002 2h14a2 2 0 002-2v-3a2 2 0 110-4V7a2 2 0 00-2-2H5z" />
-                                </svg>
-                                <span>License &amp; Billing</span>
-                            </span>
-                        </button>
+                        <div>
+                            <button type="button" id="nav-license" onclick="navigatePage('license')"
+                                class="btn-snap hp-nav-item flex w-full items-center justify-between rounded-lg px-2.5 text-left text-[13px]">
+                                <span class="flex items-center gap-2.5">
+                                    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 5v2m0 4v2m0 4v2M5 5a2 2 0 00-2 2v3a2 2 0 110 4v3a2 2 0 002 2h14a2 2 0 002-2v-3a2 2 0 110-4V7a2 2 0 00-2-2H5z" />
+                                    </svg>
+                                    <span>License &amp; Billing</span>
+                                </span>
+                                <span id="nav-license-tier-pill" class="mono hp-badge hp-nav-pill">Free</span>
+                            </button>
+                        </div>
                         <button type="button" id="nav-account" onclick="navigatePage('account')"
                             class="btn-snap hp-nav-item flex w-full items-center justify-between rounded-lg px-2.5 text-left text-[13px]">
                             <span class="flex items-center gap-2.5">
@@ -508,6 +573,63 @@
                                 <span>Help &amp; Q&amp;A</span>
                             </span>
                         </button>
+                    </div>
+                </div>
+
+                <div>
+                    <p class="px-2.5 pb-1.5 text-[11px] font-medium hp-text-muted">Merchant</p>
+                    <div class="space-y-0.5">
+                        <div>
+                            <button type="button" id="nav-playground" onclick="navigatePage('playground')"
+                                class="btn-snap hp-nav-item flex w-full items-center justify-between rounded-lg px-2.5 text-left text-[13px]">
+                                <span class="flex items-center gap-2.5">
+                                    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+                                    </svg>
+                                    <span>Bot Playground</span>
+                                </span>
+                                <span class="mono hp-badge hp-nav-pill">Sandbox</span>
+                            </button>
+                        </div>
+                        <div>
+                            <button type="button" id="nav-whatsapp" onclick="navigatePage('whatsapp')"
+                                class="btn-snap hp-nav-item flex w-full items-center justify-between rounded-lg px-2.5 text-left text-[13px]">
+                                <span class="flex items-center gap-2.5">
+                                    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
+                                    </svg>
+                                    <span>WhatsApp QR</span>
+                                </span>
+                                <span class="flex items-center gap-1.5">
+                                    <span id="nav-badge-whatsapp" class="mono hp-badge hp-nav-pill">Merchant</span>
+                                    <span id="menu-wa-dot" class="hp-dot hp-dot-muted"></span>
+                                </span>
+                            </button>
+                        </div>
+                        <div>
+                            <button type="button" id="nav-paystack" onclick="navigatePage('paystack')"
+                                class="btn-snap hp-nav-item flex w-full items-center justify-between rounded-lg px-2.5 text-left text-[13px]">
+                                <span class="flex items-center gap-2.5">
+                                    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                                    </svg>
+                                    <span>Paystack &amp; Bank</span>
+                                </span>
+                                <span id="nav-badge-paystack" class="mono hp-badge hp-nav-pill">Merchant</span>
+                            </button>
+                        </div>
+                        <div>
+                            <button type="button" id="nav-options" onclick="navigatePage('options')"
+                                class="btn-snap hp-nav-item flex w-full items-center justify-between rounded-lg px-2.5 text-left text-[13px]">
+                                <span class="flex items-center gap-2.5">
+                                    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+                                    </svg>
+                                    <span>Bot Options</span>
+                                </span>
+                                <span id="nav-badge-options" class="mono hp-badge hp-nav-pill">Merchant</span>
+                            </button>
+                        </div>
                     </div>
                 </div>
 
@@ -638,9 +760,9 @@
                                 <div class="text-xs font-medium hp-text-muted">Payout routing</div>
                                 <div id="kpi-routing-badge" class="hp-status-inline text-sm font-semibold hp-text">
                                     <span class="hp-dot hp-dot-warn"></span>
-                                    <span>OPay Manual Lock</span>
+                                    <span>Manual Bank Lock</span>
                                 </div>
-                                <p id="kpi-routing-sub" class="text-xs hp-text-muted">Manual !confirm lock</p>
+                                <p id="kpi-routing-sub" class="text-xs hp-text-muted">Manual transfer confirmation</p>
                             </div>
                             <div class="border-t hp-divider pt-3">
                                 <button type="button" onclick="navigatePage('paystack')" class="hp-link-subtle text-xs whitespace-nowrap">Configure routing &rarr;</button>
@@ -782,7 +904,18 @@
                         <span id="wa-session-key" class="mono hp-badge text-[11px]">session: ---</span>
                     </div>
 
-                    <div class="grid grid-cols-1 gap-4 border-y hp-divider py-3.5 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                    <div id="wa-license-notice" class="hidden hp-subcard p-5 space-y-3 text-xs">
+                        <h3 class="text-sm font-semibold hp-text">Merchant WhatsApp Bot</h3>
+                        <p class="hp-text-secondary">Personal web transfers are free. A merchant license unlocks live WhatsApp bot pairing.</p>
+                        <div>
+                            <button type="button" onclick="navigatePage('license')" class="btn-snap hp-btn-secondary h-9 px-4 text-xs">
+                                View License &amp; Billing
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="wa-merchant-controls" class="space-y-5">
+                    <div class="grid grid-cols-1 gap-4 border-y hp-divider py-3.5 text-xs sm:grid-cols-2 lg:grid-cols-5">
                         <div>
                             <span class="text-[11px] font-medium hp-text-muted">Bound name</span>
                             <div id="wa-bound-name" class="mt-1 font-semibold hp-text truncate">---</div>
@@ -793,10 +926,14 @@
                         </div>
                         <div>
                             <div class="flex items-center justify-between gap-2">
-                                <span class="text-[11px] font-medium hp-text-muted">Bound phone</span>
+                                <span class="text-[11px] font-medium hp-text-muted">Account Phone</span>
                                 <button type="button" onclick="jumpToEditProfile()" class="hp-link-subtle text-[11px]">Edit</button>
                             </div>
-                            <div id="wa-bound-phone" class="mono mt-1 font-semibold hp-accent-text truncate">---</div>
+                            <div id="wa-bound-phone" class="mono mt-1 font-semibold hp-text truncate">---</div>
+                        </div>
+                        <div>
+                            <span class="text-[11px] font-medium hp-text-muted">Active Bot Line</span>
+                            <div id="wa-connected-phone" class="mono mt-1 font-semibold hp-accent-text truncate">Not scanned yet</div>
                         </div>
                         <div>
                             <span class="text-[11px] font-medium hp-text-muted">Bound wallet</span>
@@ -804,73 +941,119 @@
                         </div>
                     </div>
 
+                    <div id="wa-connected-banner" class="hidden rounded-lg px-4 py-2.5 text-xs font-semibold hp-alert-accent">
+                        WhatsApp connected! Your bot line is active.
+                    </div>
+
                     <div id="wa-engine-selector" class="space-y-2">
                         <div class="flex flex-wrap items-center justify-between gap-2">
-                            <span class="text-[11px] font-medium hp-text-muted">WhatsApp Connection Engine</span>
-                            <span id="wa-engine-hint" class="text-[11px] hp-text-muted">Baileys socket keeps your unread phone badges intact.</span>
+                            <span class="text-[11px] font-medium hp-text-muted">WhatsApp Connection</span>
+                            <span id="wa-engine-hint" class="text-[11px] hp-text-muted">Encrypted WhatsApp session keeps your unread phone badges intact.</span>
                         </div>
                         <div id="btn-engine-baileys"
                             class="hp-engine-card hp-engine-card-active flex items-center justify-between gap-3 px-3.5 py-2.5 text-left text-xs">
                             <div>
-                                <div class="font-semibold hp-text">Baileys Protocol Socket</div>
-                                <div class="mt-0.5 text-[11px] hp-text-muted">Fast QR and 8-digit pairing without clearing unread alerts.</div>
+                                <div class="font-semibold hp-text">Solabort Cloud Bridge</div>
+                                <div class="mt-0.5 text-[11px] hp-text-muted">Link any business SIM by 8-digit code or QR scan.</div>
                             </div>
                             <span id="badge-engine-baileys" class="mono hp-badge hp-badge-accent text-[10px]">Active</span>
                         </div>
                     </div>
 
-                    <div class="flex flex-wrap items-center gap-2">
-                        <button type="button" id="btn-wa-start" onclick="startMyWhatsAppSession()"
-                            class="btn-snap hp-btn-primary h-9 px-4 text-xs">
-                            Launch &amp; Generate QR
-                        </button>
-                        <button type="button" id="btn-wa-pair-code" onclick="requestWhatsAppPairCode()"
-                            class="btn-snap hp-btn-secondary h-9 px-4 text-xs">
-                            8-Digit Pair Code
-                        </button>
-                        <button type="button" id="btn-wa-stop" onclick="stopMyWhatsAppSession(false)"
-                            class="btn-snap hp-btn-secondary h-9 px-4 text-xs">
-                            Stop Session
-                        </button>
-                        <button type="button" id="btn-wa-unlink" onclick="stopMyWhatsAppSession(true)"
-                            class="btn-snap hp-btn-danger h-9 px-4 text-xs">
-                            Unlink Phone
-                        </button>
-                        <button type="button" id="btn-wa-refresh" onclick="pollMyWhatsAppStatus(true)"
-                            class="btn-snap hp-btn-secondary h-9 px-4 text-xs">
-                            Refresh Status
-                        </button>
+                    <div class="hp-subcard p-5 space-y-4">
+                        <div class="hp-wa-tabs" role="tablist" aria-label="WhatsApp pairing mode">
+                            <button type="button" id="btn-wa-tab-mobile" onclick="switchWaPairingTab('mobile')"
+                                role="tab" aria-selected="false" class="hp-wa-tab">
+                                Mobile (8-Digit Code)
+                            </button>
+                            <button type="button" id="btn-wa-tab-desktop" onclick="switchWaPairingTab('desktop')"
+                                role="tab" aria-selected="true" class="hp-wa-tab hp-wa-tab-active">
+                                Desktop (QR Code)
+                            </button>
+                        </div>
+
+                        <div id="wa-panel-mobile" class="hidden space-y-4 text-xs">
+                            <div class="hp-alert-info rounded-lg px-3.5 py-2.5 space-y-1">
+                                <p class="font-semibold">On Phone? No camera needed:</p>
+                                <p>WhatsApp &rarr; Linked Devices &rarr; Link with phone number &rarr; Enter code below.</p>
+                            </div>
+                            <div class="space-y-1.5">
+                                <label for="wa-pair-phone" class="block font-medium hp-text-secondary">WhatsApp Number to Link</label>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <input id="wa-pair-phone" type="tel" placeholder="2348012345678"
+                                        class="hp-input mono h-10 min-w-0 flex-1 px-3 text-xs">
+                                    <button type="button" id="btn-wa-pair-code" onclick="requestWhatsAppPairCode()"
+                                        class="btn-snap hp-btn-primary h-10 shrink-0 px-4 text-xs">
+                                        Get 8-Digit Code
+                                    </button>
+                                </div>
+                            </div>
+                            <div id="wa-pairing-code-box" class="hidden hp-card px-4 py-3.5 text-xs space-y-2">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <span class="font-medium hp-text-muted">8-Digit Pairing Code</span>
+                                    <div class="flex items-center gap-2">
+                                        <span id="wa-pairing-code-val" class="mono text-lg font-bold tracking-widest hp-accent-text">----</span>
+                                        <button type="button" id="btn-copy-wa-pair-code" onclick="copyWaPairingCode()"
+                                            class="btn-snap hp-btn-secondary h-8 px-3 text-[11px]">
+                                            Copy Code
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="wa-panel-desktop" class="space-y-4">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <button type="button" id="btn-wa-start" onclick="startMyWhatsAppSession()"
+                                    class="btn-snap hp-btn-primary h-9 px-4 text-xs">
+                                    Launch &amp; Generate QR
+                                </button>
+                            </div>
+                            <div id="wa-qr-box" class="flex flex-col items-center gap-5 md:flex-row md:items-center">
+                                <div id="wa-qr-frame" class="hp-qr-frame flex shrink-0 items-center justify-center overflow-hidden">
+                                    <div id="qr-box" class="flex h-full w-full flex-col items-center justify-center">
+                                        <span class="mono text-xs font-semibold hp-text">QR READY</span>
+                                        <span class="mt-1 text-xs hp-text-muted">Session Stopped</span>
+                                    </div>
+                                </div>
+
+                                <div class="flex-1 space-y-2 text-xs hp-text-muted">
+                                    <div id="wa-setup-steps" class="space-y-2">
+                                        <p>1. Accept terms in <button type="button" onclick="navigatePage('wallet')" class="hp-link-subtle">Wallet &amp; Custody</button>.</p>
+                                        <p>2. Click Launch &amp; Generate QR, then scan via Linked Devices.</p>
+                                        <p>3. Message your linked number with <code class="mono hp-text">Hi, start</code> to test.</p>
+                                    </div>
+                                    <div id="wa-online-guide" class="hidden space-y-1.5">
+                                        <p class="font-medium hp-text">Bot is live and listening for WhatsApp messages.</p>
+                                        <p>Say <span class="mono hp-text">Check my balance</span> or <span class="mono hp-text">Buy 0.1 SOL</span> to test.</p>
+                                        <p>Upload any receipt image to test instant OCR verification.</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="flex flex-wrap items-center justify-between gap-3 border-t hp-divider pt-3">
+                            <p id="wa-live-status-text" aria-live="polite" class="mono text-[11px] hp-accent-text">Status: Checking...</p>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <button type="button" id="btn-wa-reverify" onclick="reverifyMyWhatsAppSession()"
+                                    class="btn-snap hp-btn-secondary h-8 px-3 text-xs">
+                                    Re-verify Connection
+                                </button>
+                                <button type="button" id="btn-wa-refresh" onclick="pollMyWhatsAppStatus(true)"
+                                    class="btn-snap hp-btn-secondary h-8 px-3 text-xs">
+                                    Refresh Status
+                                </button>
+                                <button type="button" id="btn-wa-stop" onclick="stopMyWhatsAppSession(false)"
+                                    class="btn-snap hp-btn-secondary h-8 px-3 text-xs">
+                                    Stop Session
+                                </button>
+                                <button type="button" id="btn-wa-unlink" onclick="stopMyWhatsAppSession(true)"
+                                    class="btn-snap hp-btn-danger h-8 px-3 text-xs">
+                                    Unlink Phone
+                                </button>
+                            </div>
+                        </div>
                     </div>
-
-                    <div id="wa-pairing-code-box" class="hidden hp-subcard border px-4 py-3 text-xs space-y-1">
-                        <div class="flex flex-wrap items-center justify-between gap-2">
-                            <span class="font-medium hp-text-muted">8-Digit Phone Pairing Code</span>
-                            <span id="wa-pairing-code-val" class="mono text-base font-bold tracking-widest hp-accent-text">----</span>
-                        </div>
-                        <p class="text-[11px] hp-text-muted">Open WhatsApp Linked Devices and link using your phone number.</p>
-                    </div>
-
-                    <div class="hp-subcard flex flex-col items-start gap-6 p-5 md:flex-row md:items-center">
-                        <div id="wa-qr-frame" class="hp-qr-frame flex shrink-0 items-center justify-center overflow-hidden">
-                            <div id="qr-box" class="flex h-full w-full flex-col items-center justify-center">
-                                <span class="mono text-xs font-semibold hp-text">QR READY</span>
-                                <span class="mt-1 text-xs hp-text-muted">Session Stopped</span>
-                            </div>
-                        </div>
-
-                        <div class="flex-1 space-y-2 text-xs hp-text-muted">
-                            <div id="wa-setup-steps" class="space-y-2">
-                                <p>1. Accept terms in <button type="button" onclick="navigatePage('wallet')" class="hp-link-subtle">Wallet &amp; Custody</button>.</p>
-                                <p>2. Click Launch &amp; Generate QR, then scan via Linked Devices.</p>
-                                <p>3. Message your linked number with <code class="mono hp-text">!help</code> to test.</p>
-                            </div>
-                            <div id="wa-online-guide" class="hidden space-y-1.5">
-                                <p class="font-medium hp-text">Bot is live and listening for WhatsApp messages.</p>
-                                <p>Send <span class="mono hp-text">!help</span>, <span class="mono hp-text">!balance</span>, or <span class="mono hp-text">!buy 0.05</span> to test.</p>
-                                <p>Upload any receipt image to test instant OCR verification.</p>
-                            </div>
-                            <p id="wa-live-status-text" aria-live="polite" class="mono pt-2 text-[11px] hp-accent-text">Status: Checking...</p>
-                        </div>
                     </div>
                 </section>
 
@@ -882,8 +1065,11 @@
                         <div class="flex items-center gap-3">
                             <span id="pg-wallet-identicon" class="hp-identicon h-9 w-9"></span>
                             <div>
-                                <h2 class="text-lg font-semibold tracking-tight hp-text">Interactive Bot Playground</h2>
-                                <p class="mt-0.5 text-xs hp-text-muted">Test commands live before pairing WhatsApp. <button type="button" onclick="navigatePage('faq')" class="hp-link-subtle text-xs">Command guide &rarr;</button></p>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <h2 class="text-lg font-semibold tracking-tight hp-text">Interactive Bot Playground</h2>
+                                    <span id="playground-free-badge" class="mono hp-badge hp-badge-accent text-[10px]">Free Sandbox</span>
+                                </div>
+                                <p class="mt-0.5 text-xs hp-text-muted">Chat naturally to test. No real SOL moves or live WhatsApp messages send. <button type="button" onclick="navigatePage('faq')" class="hp-link-subtle text-xs">Chat guide &rarr;</button></p>
                             </div>
                         </div>
                         <div class="flex items-center gap-2">
@@ -898,29 +1084,29 @@
                     </div>
 
                     <div class="flex flex-wrap gap-2 text-xs">
-                        <button type="button" onclick="runPlaygroundPreset('!help', 'buyer')" class="btn-snap hp-btn-secondary px-3 py-1.5 text-[11px]">!help</button>
-                        <button type="button" onclick="runPlaygroundPreset('!balance', 'merchant')" class="btn-snap hp-btn-secondary px-3 py-1.5 text-[11px]">!balance (Merchant)</button>
-                        <button type="button" onclick="runPlaygroundPreset('!stock', 'buyer')" class="btn-snap hp-btn-secondary px-3 py-1.5 text-[11px]">!stock</button>
-                        <button type="button" onclick="runPlaygroundPreset('!buy 0.05', 'buyer')" class="btn-snap hp-btn-secondary px-3 py-1.5 text-[11px]">!buy 0.05</button>
-                        <button type="button" onclick="runPlaygroundPreset('!wallet', 'buyer')" class="btn-snap hp-btn-secondary px-3 py-1.5 text-[11px]">!wallet</button>
-                        <button type="button" onclick="runPlaygroundPreset('pay 2 USDC to @friend', 'merchant')" class="btn-snap hp-btn-secondary px-3 py-1.5 text-[11px]">AI: pay 2 USDC to @friend</button>
+                        <div class="inline-flex"><button type="button" onclick="runPlaygroundPreset('What can you do?', 'buyer')" class="btn-snap hp-btn-secondary px-3 py-1.5 text-[11px]">What can you do?</button></div>
+                        <div class="inline-flex"><button type="button" onclick="runPlaygroundPreset('Check my balance', 'merchant')" class="btn-snap hp-btn-secondary px-3 py-1.5 text-[11px]">Check balance (Merchant)</button></div>
+                        <div class="inline-flex"><button type="button" onclick="runPlaygroundPreset('Check stock', 'buyer')" class="btn-snap hp-btn-secondary px-3 py-1.5 text-[11px]">Check stock</button></div>
+                        <div class="inline-flex"><button type="button" onclick="runPlaygroundPreset('Buy 0.05 SOL', 'buyer')" class="btn-snap hp-btn-secondary px-3 py-1.5 text-[11px]">Buy 0.05 SOL</button></div>
+                        <div class="inline-flex"><button type="button" onclick="runPlaygroundPreset('Show my wallet', 'buyer')" class="btn-snap hp-btn-secondary px-3 py-1.5 text-[11px]">My wallet</button></div>
+                        <div class="inline-flex"><button type="button" onclick="runPlaygroundPreset('pay 2 USDC to @friend', 'merchant')" class="btn-snap hp-btn-secondary px-3 py-1.5 text-[11px]">Pay 2 USDC to @friend</button></div>
                     </div>
 
                     <div id="pg-chat-log" aria-live="polite" class="hp-subcard flex h-80 flex-col gap-3 overflow-y-auto p-4">
                         <div id="pg-empty-hint" class="text-center py-6 text-xs hp-text-muted">
-                            Pick a preset above or type a message (<code class="mono">!help</code>, <code class="mono">!buy 0.1</code>).
+                            Pick a preset or type naturally (<code class="mono">Buy 0.1 SOL</code>, <code class="mono">Check my balance</code>).
                         </div>
                     </div>
 
                     <div id="pg-tap-chips" class="flex flex-wrap items-center gap-2">
                         <span class="text-[11px] hp-text-muted">Quick replies:</span>
-                        <button type="button" onclick="runPlaygroundPreset('!help', 'buyer')" class="btn-snap hp-chip-btn">!help</button>
-                        <button type="button" onclick="runPlaygroundPreset('!buy 0.05', 'buyer')" class="btn-snap hp-chip-btn">!buy 0.05</button>
-                        <button type="button" onclick="runPlaygroundPreset('!balance', 'merchant')" class="btn-snap hp-chip-btn">!balance</button>
+                        <div class="inline-flex"><button type="button" onclick="runPlaygroundPreset('What can you do?', 'buyer')" class="btn-snap hp-chip-btn">What can you do?</button></div>
+                        <div class="inline-flex"><button type="button" onclick="runPlaygroundPreset('Buy 0.05 SOL', 'buyer')" class="btn-snap hp-chip-btn">Buy 0.05 SOL</button></div>
+                        <div class="inline-flex"><button type="button" onclick="runPlaygroundPreset('Check my balance', 'merchant')" class="btn-snap hp-chip-btn">Check my balance</button></div>
                     </div>
 
                     <div class="flex gap-2">
-                        <input id="pg-input" type="text" placeholder="Type a command or message..."
+                        <input id="pg-input" type="text" placeholder="Type naturally in English or Pidgin (e.g. Buy 0.1 SOL)..."
                             onkeydown="if(event.key==='Enter'){sendPlaygroundMessage();}"
                             class="hp-input h-10 min-w-0 flex-1 px-3 text-xs">
                         <button type="button" id="btn-pg-send" onclick="sendPlaygroundMessage()"
@@ -1095,7 +1281,7 @@
 
                                 <!-- TAB 2: BUY SOL WITH NAIRA (PAYSTACK) -->
                                 <div id="panel-dep-paystack" class="hidden space-y-3">
-                                    <p class="text-[11px] hp-text-muted leading-relaxed">Fund with OPay, bank transfer, or card via Paystack.</p>
+                                    <p class="text-[11px] hp-text-muted leading-relaxed">Fund with bank transfer, fintech app, or card via Paystack.</p>
                                     <div class="space-y-1.5">
                                         <div class="flex items-center justify-between gap-2">
                                             <label for="deposit-paystack-sol" class="text-[11px] font-medium hp-text-secondary">Amount to Buy (SOL)</label>
@@ -1110,7 +1296,7 @@
                                             </button>
                                         </div>
                                     </div>
-                                    <p class="text-[11px] hp-text-muted">SOL delivers after payment, or confirm with <code class="mono">!paid &lt;ref&gt;</code>.</p>
+                                    <p class="text-[11px] hp-text-muted">SOL delivers after payment, or reply <code class="mono">I paid &lt;ref&gt;</code>.</p>
                                 </div>
 
                                 <!-- TAB 3: DEVNET SANDBOX TEST SOL FAUCET -->
@@ -1131,18 +1317,18 @@
                                 <div id="deposit-result" aria-live="polite" class="hidden border-t hp-divider pt-3 text-[11px] hp-accent-text break-words"></div>
                             </div>
 
-                            <!-- RIGHT CARD: WITHDRAW TO PHANTOM / POLLAR -->
+                            <!-- RIGHT CARD: STUDENT-TO-STUDENT P2P & WITHDRAW -->
                             <div class="hp-subcard p-4 space-y-3">
-                                <span class="block font-semibold hp-text">Withdraw to Wallet</span>
+                                <span class="block font-semibold hp-text">Send SOL (P2P) &amp; Withdraw</span>
                                 <div id="withdraw-mode-banner" class="hp-card p-3 text-[11px] hp-text-secondary">
-                                    Easy Wallet active. Withdraw any SOL amount or sweep 100% anytime.
+                                    Easy Wallet active. Send SOL to any student wallet or withdraw anytime.
                                 </div>
                                 <div>
                                     <div class="mb-1 flex items-center justify-between">
                                         <label for="withdraw-dest" class="text-[11px] font-medium hp-text-secondary">Destination Solana Address</label>
                                         <button type="button" id="btn-withdraw-paste" onclick="pasteFromClipboard('withdraw-dest')" class="hp-link-subtle text-[11px]">Paste</button>
                                     </div>
-                                    <input id="withdraw-dest" type="text" autocomplete="off" spellcheck="false" value="" placeholder="Paste Pollar, Phantom, or Solflare address..."
+                                    <input id="withdraw-dest" type="text" autocomplete="off" spellcheck="false" value="" placeholder="Paste student, Pollar, or Phantom address..."
                                         class="hp-input mono h-9 w-full px-3 text-xs">
                                 </div>
                                 <div class="grid grid-cols-2 gap-2 items-center">
@@ -1155,14 +1341,14 @@
                                 </div>
                                 <button type="button" id="btn-withdraw" onclick="withdrawToPhantom()"
                                     class="btn-snap hp-btn-primary h-9 w-full px-4 text-xs">
-                                    Withdraw SOL
+                                    Send / Withdraw SOL
                                 </button>
                                 <div id="withdraw-result" aria-live="polite" class="hidden border-t hp-divider pt-3 text-[11px] hp-accent-text break-words"></div>
                             </div>
                         </div>
                     </div>
 
-                    <!-- NON-CUSTODIAL (OPTION 2): NO DEPOSIT/WITHDRAW FORMS — ACTIVITY ONLY -->
+                    <!-- NON-CUSTODIAL (OPTION 2): NO DEPOSIT/WITHDRAW FORMS - ACTIVITY ONLY -->
                     <div id="transfers-noncustodial-card" class="hidden hp-card p-6 space-y-4">
                         <div class="flex flex-wrap items-center justify-between gap-3">
                             <div>
@@ -1211,21 +1397,32 @@
                 </section>
 
                 <!-- ======================================================== -->
-                <!-- PAGE 6: PAYSTACK & OPAY LOCK (`/dashboard/paystack`)     -->
+                <!-- PAGE 6: PAYSTACK & BANK LOCK (`/dashboard/paystack`)     -->
                 <!-- ======================================================== -->
                 <section id="dpane-paystack" class="hidden hp-card p-6 space-y-5">
                     <div class="flex flex-wrap items-center justify-between gap-3">
                         <div>
                             <h2 class="text-lg font-semibold tracking-tight hp-text">Do you have a Paystack account?</h2>
-                            <p class="mt-0.5 text-xs hp-text-muted">Select instant API checkout or OPay settlement. <button type="button" onclick="navigatePage('faq')" class="hp-link-subtle text-xs">Payout Q&amp;A &rarr;</button></p>
+                            <p class="mt-0.5 text-xs hp-text-muted">Select instant API checkout or bank settlement. <button type="button" onclick="navigatePage('faq')" class="hp-link-subtle text-xs">Payout Q&amp;A &rarr;</button></p>
                         </div>
                         <span id="routing-pill-preview" class="mono hp-badge hp-badge-warn">
-                            OPay Manual Lock
+                            Manual Bank Lock
                         </span>
                     </div>
 
+                    <div id="paystack-license-notice" class="hidden hp-subcard p-5 space-y-3 text-xs">
+                        <h3 class="text-sm font-semibold hp-text">Merchant Checkout &amp; Payouts</h3>
+                        <p class="hp-text-secondary">Automated Paystack and bank sales routing requires an active merchant license.</p>
+                        <div>
+                            <button type="button" onclick="navigatePage('license')" class="btn-snap hp-btn-secondary h-9 px-4 text-xs">
+                                View License &amp; Billing
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="paystack-merchant-controls" class="space-y-5">
                     <div id="unsaved-paystack-bar" class="hidden flex flex-wrap items-center justify-between gap-2 rounded-lg px-4 py-2 text-xs hp-alert-warn">
-                        <span><strong>Unsaved changes:</strong> save Paystack &amp; OPay settings to apply.</span>
+                        <span><strong>Unsaved changes:</strong> save Paystack &amp; Bank settings to apply.</span>
                         <button type="button" onclick="saveDashboardSettings(this)" class="btn-snap hp-btn-primary px-3 py-1 text-[11px]">Save Now</button>
                     </div>
 
@@ -1242,10 +1439,10 @@
                         <button type="button" id="btn-paystack-no" onclick="switchPaystackMode(false, true)"
                             class="btn-snap hp-option-card-active p-4 text-left">
                             <div class="flex items-center justify-between">
-                                <span class="text-xs font-bold hp-text">No: Use OPay / Bank Options</span>
+                                <span class="text-xs font-bold hp-text">No: Use Bank Options</span>
                                 <span class="mono hp-badge hp-badge-warn text-[10px]">2 Options</span>
                             </div>
-                            <p class="mt-1 text-xs hp-text-muted">Direct OPay DM lock or HivePay T+1 Paystack checkout.</p>
+                            <p class="mt-1 text-xs hp-text-muted">Direct bank transfer lock or Solabort T+1 Paystack checkout.</p>
                         </button>
                     </div>
 
@@ -1264,13 +1461,13 @@
                         </div>
                         <label class="inline-flex cursor-pointer items-center gap-2 text-[11px] hp-text-muted">
                             <input id="opt-clear-ps" type="checkbox" class="hp-checkbox rounded">
-                            <span>Remove saved Paystack key &amp; revert to OPay</span>
+                            <span>Remove saved Paystack key &amp; revert to bank</span>
                         </label>
                     </div>
 
                     <div id="panel-paystack-no" class="hp-subcard p-4 space-y-4 text-xs">
                         <div class="flex flex-wrap items-center justify-between gap-2">
-                            <span class="font-semibold hp-text-secondary">OPay settlement options:</span>
+                            <span class="font-semibold hp-text-secondary">Bank settlement options:</span>
                             <a href="https://dashboard.paystack.com/#/signup" target="_blank" rel="noreferrer" class="hp-link-subtle text-xs">
                                 Create Paystack account &rarr;
                             </a>
@@ -1280,31 +1477,31 @@
                             <button type="button" id="btn-no-own-opay" onclick="selectNoPaystackCategory('own_opay_manual', true)"
                                 class="btn-snap hp-option-card-active p-4 text-left">
                                 <div class="flex items-center justify-between gap-2">
-                                    <span class="font-bold hp-text">Category A: Own OPay (DM)</span>
+                                    <span class="font-bold hp-text">Category A: Own Bank Transfer (DM)</span>
                                     <span class="mono shrink-0 hp-badge hp-badge-warn text-[10px]">Manual Lock</span>
                                 </div>
-                                <p class="mt-1 text-[11px] hp-text-muted">Confirm orders manually with <code class="mono">!confirm &lt;id&gt;</code>.</p>
+                                <p class="mt-1 text-[11px] hp-text-muted">Confirm orders manually by replying <code class="mono">Confirm order &lt;id&gt;</code>.</p>
                             </button>
 
                             <button type="button" id="btn-no-platform-t1" onclick="selectNoPaystackCategory('platform_paystack_t1', true)"
                                 class="btn-snap hp-option-card p-4 text-left">
                                 <div class="flex items-center justify-between gap-2">
-                                    <span class="font-bold hp-text">Category B: HivePay T+1</span>
+                                    <span class="font-bold hp-text">Category B: Solabort T+1</span>
                                     <span class="mono shrink-0 hp-badge hp-badge-info text-[10px]">1-Day Hold</span>
                                 </div>
-                                <p class="mt-1 text-[11px] hp-text-muted">Instant Paystack checkout; T+1 payout to your OPay.</p>
+                                <p class="mt-1 text-[11px] hp-text-muted">Instant Paystack checkout; T+1 payout to your bank.</p>
                             </button>
                         </div>
 
                         <div id="subpanel-own-opay" class="rounded-lg p-3.5 text-xs hp-alert-warn">
-                            <span class="font-semibold">Manual Lock Active:</span> SOL stays locked until you send <code class="mono font-semibold">!confirm &lt;id&gt;</code>.
+                            <span class="font-semibold">Manual Lock Active:</span> SOL stays locked until you reply <code class="mono font-semibold">Confirm order &lt;id&gt;</code>.
                         </div>
 
                         <div id="subpanel-platform-t1" class="hidden rounded-lg p-4 space-y-3 text-xs hp-alert-info">
                             <span class="font-semibold">T+1 Payout Account</span>
                             <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
                                 <div>
-                                    <label for="opt-payout-bank" class="mb-1 block text-[11px] font-medium hp-text-secondary">Bank / OPay App</label>
+                                    <label for="opt-payout-bank" class="mb-1 block text-[11px] font-medium hp-text-secondary">Bank / Fintech</label>
                                     <select id="opt-payout-bank" onchange="onPayoutBankOrAcctInput(true)"
                                         class="hp-input h-9 w-full px-3 text-xs">
                                         <option value="">Select Bank / Fintech...</option>
@@ -1322,7 +1519,11 @@
                                 <div>
                                     <label for="opt-payout-acct-num" class="mb-1 block text-[11px] font-medium hp-text-secondary">10-Digit NUBAN</label>
                                     <div class="flex gap-1.5">
-                                        <input id="opt-payout-acct-num" type="text" maxlength="10" oninput="onPayoutBankOrAcctInput(false)" placeholder="9134105732"
+                                        <input id="opt-payout-acct-num" type="text" maxlength="14" inputmode="numeric"
+                                            oninput="onPayoutBankOrAcctInput(false)"
+                                            onpaste="setTimeout(() => onPayoutBankOrAcctInput(true), 0)"
+                                            onchange="onPayoutBankOrAcctInput(true)"
+                                            placeholder="9134105732"
                                             class="hp-input mono h-9 min-w-0 flex-1 px-3 text-xs">
                                         <button type="button" id="btn-resolve-nuban" onclick="resolvePayoutBankAccount(true)"
                                             class="btn-snap hp-btn-secondary h-9 shrink-0 px-2.5 text-[11px]">
@@ -1343,11 +1544,12 @@
                     <div class="flex justify-end">
                         <button type="button" id="btn-save-paystack" onclick="saveDashboardSettings(this)"
                             class="btn-snap hp-btn-primary h-9 px-5 text-xs">
-                            Save Paystack &amp; OPay Settings
+                            Save Paystack &amp; Bank Settings
                         </button>
                     </div>
 
                     <div id="t1-payout-tracker" class="border-t hp-divider pt-5 space-y-3"></div>
+                    </div>
                 </section>
 
                 <!-- ======================================================== -->
@@ -1361,6 +1563,17 @@
                         </div>
                     </div>
 
+                    <div id="options-license-notice" class="hidden hp-subcard p-5 space-y-3 text-xs">
+                        <h3 class="text-sm font-semibold hp-text">Merchant Bot Settings</h3>
+                        <p class="hp-text-secondary">WhatsApp AI, voice receipts, and storefront options unlock with a merchant license.</p>
+                        <div>
+                            <button type="button" onclick="navigatePage('license')" class="btn-snap hp-btn-secondary h-9 px-4 text-xs">
+                                View License &amp; Billing
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="options-merchant-controls" class="space-y-5">
                     <div id="unsaved-options-bar" class="hidden flex flex-wrap items-center justify-between gap-2 rounded-lg px-4 py-2 text-xs hp-alert-warn">
                         <span><strong>Unsaved changes:</strong> save Bot Options to apply.</span>
                         <button type="button" onclick="saveDashboardSettings(this)" class="btn-snap hp-btn-primary px-3 py-1 text-[11px]">Save Now</button>
@@ -1387,7 +1600,7 @@
                                     <label for="opt-ai" class="cursor-pointer select-none">AI Natural English Chat</label>
                                     <span class="hp-tooltip">
                                         <button type="button" class="hp-tooltip-trigger" aria-label="AI Chat info">?</button>
-                                        <span class="hp-tooltip-content">Allows buyers to chat naturally instead of memorizing ! commands.</span>
+                                        <span class="hp-tooltip-content">Allows buyers to chat naturally instead of memorizing bot shortcuts.</span>
                                     </span>
                                 </div>
                                 <label for="opt-ai" class="mt-0.5 block cursor-pointer text-[11px] hp-text-muted select-none">Understand plain English transfer &amp; buy phrases</label>
@@ -1405,15 +1618,15 @@
 
                         <label class="flex cursor-pointer items-center justify-between gap-4 px-4 py-3">
                             <div>
-                                <div class="font-semibold hp-text">Checkout Flow (<code class="mono">!buy</code>)</div>
-                                <p class="mt-0.5 text-[11px] hp-text-muted">Accept Naira buy commands</p>
+                                <div class="font-semibold hp-text">Checkout Flow</div>
+                                <p class="mt-0.5 text-[11px] hp-text-muted">Accept Naira buy requests</p>
                             </div>
                             <input id="opt-paystack" type="checkbox" class="hp-switch">
                         </label>
 
                         <label class="flex cursor-pointer items-center justify-between gap-4 px-4 py-3">
                             <div>
-                                <div class="font-semibold hp-text">Escrow Bounties (<code class="mono">!bounty</code>)</div>
+                                <div class="font-semibold hp-text">Escrow Bounties</div>
                                 <p class="mt-0.5 text-[11px] hp-text-muted">Lock and release task bounties</p>
                             </div>
                             <input id="opt-bounties" type="checkbox" class="hp-switch">
@@ -1421,8 +1634,8 @@
 
                         <label class="flex cursor-pointer items-center justify-between gap-4 px-4 py-3">
                             <div>
-                                <div class="font-semibold hp-text">P2P Requests (<code class="mono">!confirm</code>)</div>
-                                <p class="mt-0.5 text-[11px] hp-text-muted">Direct OPay/peer manual confirmation</p>
+                                <div class="font-semibold hp-text">P2P Requests</div>
+                                <p class="mt-0.5 text-[11px] hp-text-muted">Direct bank or peer manual confirmation</p>
                             </div>
                             <input id="opt-p2p" type="checkbox" class="hp-switch">
                         </label>
@@ -1445,10 +1658,18 @@
 
                         <label class="flex cursor-pointer items-center justify-between gap-4 px-4 py-3">
                             <div>
-                                <div class="font-semibold hp-text">Chrome Desktop Pop-Up Alerts</div>
-                                <p class="mt-0.5 text-[11px] hp-text-muted">Show desktop Chrome pop-up alerts for Option 2 approvals.</p>
+                                <div class="font-semibold hp-text">Order &amp; Approval Alerts</div>
+                                <p class="mt-0.5 text-[11px] hp-text-muted">Show browser alerts for incoming orders, receipts, and wallet approvals.</p>
                             </div>
                             <input id="opt-chrome-notifs" type="checkbox" class="hp-switch">
+                        </label>
+
+                        <label class="flex cursor-pointer items-center justify-between gap-4 px-4 py-3">
+                            <div>
+                                <div class="font-semibold hp-text">All Chat Pop-ups</div>
+                                <p class="mt-0.5 text-[11px] hp-text-muted">Notify on every incoming personal or casual WhatsApp chat.</p>
+                            </div>
+                            <input id="opt-all-chat-popups" type="checkbox" class="hp-switch">
                         </label>
 
                         <label class="flex cursor-pointer items-center justify-between gap-4 px-4 py-3">
@@ -1483,7 +1704,7 @@
                     <div class="grid grid-cols-1 gap-4 pt-1 text-xs md:grid-cols-3">
                         <div>
                             <label for="opt-display-name" class="mb-1.5 block font-medium hp-text-secondary">Shop Display Name</label>
-                            <input id="opt-display-name" type="text" placeholder="HivePay"
+                            <input id="opt-display-name" type="text" placeholder="Solabort"
                                 class="hp-input h-10 w-full px-3 text-xs">
                         </div>
                         <div>
@@ -1501,13 +1722,34 @@
                         </div>
                     </div>
 
+                    <div class="hp-subcard p-4 space-y-2 text-xs">
+                        <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+                            <div>
+                                <label for="opt-base-usd-ngn" class="mb-1.5 block font-medium hp-text-secondary">Base USD / NGN Rate (&#8358;)</label>
+                                <input id="opt-base-usd-ngn" type="number" step="10" min="1" placeholder="1600"
+                                    class="hp-input mono h-10 w-full px-3 text-xs">
+                            </div>
+                            <div>
+                                <label for="opt-profit-margin" class="mb-1.5 block font-medium hp-text-secondary">Profit Margin / $1 (&#8358;)</label>
+                                <input id="opt-profit-margin" type="number" step="5" min="0" placeholder="50"
+                                    class="hp-input mono h-10 w-full px-3 text-xs">
+                            </div>
+                            <div>
+                                <label for="opt-min-margin" class="mb-1.5 block font-medium hp-text-secondary">Min Floor Margin / $1 (&#8358;)</label>
+                                <input id="opt-min-margin" type="number" step="5" min="0" placeholder="20"
+                                    class="hp-input mono h-10 w-full px-3 text-xs">
+                            </div>
+                        </div>
+                        <p class="text-[11px] hp-text-muted">Bot sells at base plus profit, and never negotiates below min margin.</p>
+                    </div>
+
                     <div class="grid grid-cols-1 gap-4 pt-1 text-xs md:grid-cols-2">
                         <div>
                             <label for="opt-greeting-mode" class="mb-1.5 block font-medium hp-text-secondary">Greeting &amp; Personal-Chat Mode ("Hi" / "Hello")</label>
                             <select id="opt-greeting-mode" class="hp-input h-10 w-full px-3 text-xs">
                                 <option value="smart_welcome">Smart Hybrid (Polite reply once)</option>
-                                <option value="full_bot_menu">Full Shop Menu (!help)</option>
-                                <option value="prefix_only">Commands Only (!help / !buy)</option>
+                                <option value="full_bot_menu">Full Shop Menu</option>
+                                <option value="prefix_only">Strict Shortcuts Only</option>
                             </select>
                             <p class="mt-1 text-[11px] hp-text-muted">Smart Hybrid replies once while keeping personal chats private.</p>
                         </div>
@@ -1551,6 +1793,7 @@
                             Save Bot Options
                         </button>
                     </div>
+                    </div>
                 </section>
 
                 <!-- ======================================================== -->
@@ -1558,22 +1801,53 @@
                 <!-- ======================================================== -->
                 <section id="dpane-license" class="hidden space-y-6">
                     <div class="hp-card p-6 space-y-5">
-                        <div>
-                            <h2 class="text-lg font-semibold tracking-tight hp-text">License &amp; Billing</h2>
-                            <p class="mt-0.5 text-xs hp-text-muted">Upgrade anytime for unlimited AI &amp; OCR commercial limits.</p>
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <h2 class="text-lg font-semibold tracking-tight hp-text">License &amp; Billing</h2>
+                                <p class="mt-0.5 text-xs hp-text-muted">Student web transfers stay free. Activate a merchant license to run WhatsApp bots.</p>
+                            </div>
+                            <span id="license-plan-status-badge" class="mono hp-badge text-[11px]">Free Tier (Student &amp; P2P)</span>
+                        </div>
+
+                        <div id="license-admin-lifetime-banner" class="hidden rounded-lg px-4 py-3 text-xs hp-alert-accent">
+                            <div class="font-semibold">Permanent Lifetime Access</div>
+                            <div class="mt-0.5 opacity-90">Founder account active. All merchant bot tools stay unlocked permanently.</div>
+                        </div>
+
+                        <div id="active-license-card" class="hidden hp-option-card-active p-4 space-y-2 text-xs">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <span id="active-license-plan" class="mono hp-badge hp-badge-accent text-[11px]">Active Plan</span>
+                                <span id="active-license-expiry" class="mono text-[11px] hp-text-secondary">Valid</span>
+                            </div>
+                            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                <div>
+                                    <span class="text-[11px] hp-text-muted">License Key</span>
+                                    <div id="active-license-key" class="mono text-sm font-bold hp-text">---</div>
+                                </div>
+                                <button type="button" id="btn-copy-active-license" onclick="copyActiveLicenseKey()"
+                                    class="hp-tx-link text-xs">
+                                    Copy
+                                </button>
+                            </div>
                         </div>
 
                         <div class="grid grid-cols-1 gap-4 text-xs md:grid-cols-12">
                             <div class="md:col-span-5 hp-subcard p-4 flex flex-col justify-between gap-4">
                                 <div class="space-y-2">
                                     <label for="input-token" class="block font-semibold hp-text">Redeem License Key</label>
-                                    <input id="input-token" type="text" placeholder="SOLBOT-30D-XXXXXX"
+                                    <input id="input-token" type="text" placeholder="SOLA-TRIAL-1D-XXXX"
                                         class="hp-input mono h-10 w-full px-3 uppercase">
                                 </div>
-                                <button type="button" id="btn-redeem" onclick="redeemTokenAction()"
-                                    class="btn-snap hp-btn-secondary h-9 w-full px-4 text-xs">
-                                    Redeem &amp; Bind to Account
-                                </button>
+                                <div class="space-y-2">
+                                    <button type="button" id="btn-redeem" onclick="redeemTokenAction()"
+                                        class="btn-snap hp-btn-secondary h-9 w-full px-4 text-xs">
+                                        Redeem &amp; Bind to Account
+                                    </button>
+                                    <button type="button" id="btn-verify-pending-license" onclick="verifyPendingLicensePurchase()"
+                                        class="hidden btn-snap hp-btn-primary h-9 w-full px-4 text-xs">
+                                        Verify Recent Purchase
+                                    </button>
+                                </div>
                             </div>
 
                             <div class="md:col-span-7 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1597,6 +1871,32 @@
                                     </div>
                                     <button type="button" id="btn-buy-30d" onclick="buyTokenAction(30, this)" class="btn-snap hp-btn-primary h-9 w-full whitespace-nowrap text-xs">Buy 30-Day</button>
                                 </div>
+                            </div>
+                        </div>
+
+                        <div id="admin-trial-generator-card" class="hidden hp-subcard p-4 space-y-3 text-xs">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <h3 class="text-sm font-semibold hp-text">1-Day Tester Trial Keys</h3>
+                                    <p class="mt-0.5 text-[11px] hp-text-muted">Issue up to 3 single-use 24h passes for external testers.</p>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    <span id="admin-trial-quota-badge" class="mono hp-badge hp-badge-accent text-[10px]">0 / 3 Issued</span>
+                                    <button type="button" id="btn-admin-gen-trial" onclick="generateAdminTrialKeys()"
+                                        class="btn-snap hp-btn-primary h-8 px-3 text-xs whitespace-nowrap">
+                                        Generate 1-Day Trial Key
+                                    </button>
+                                </div>
+                            </div>
+                            <div id="admin-trial-keys-list" class="space-y-2">
+                                <div class="hp-text-muted text-[11px]">No tester trial keys generated yet.</div>
+                            </div>
+                        </div>
+
+                        <div id="license-history-card" class="hidden hp-subcard p-4 space-y-2 text-xs">
+                            <h3 class="text-sm font-semibold hp-text">Purchased License Keys</h3>
+                            <div id="license-history-list" class="space-y-2 hp-text-muted">
+                                <div class="text-[11px]">No license keys purchased yet.</div>
                             </div>
                         </div>
                     </div>
@@ -1643,7 +1943,7 @@
                                 <input id="prof-phone" type="tel" autocomplete="tel" oninput="onProfPhoneInputChange()" placeholder="+2348142397718"
                                     class="hp-input mono h-10 min-w-0 flex-1 px-3 text-xs">
                                 <button type="button" id="btn-prof-send-otp" onclick="sendProfilePhoneOtp()"
-                                    class="btn-snap hp-btn-secondary h-10 shrink-0 px-4 text-xs">
+                                    class="hidden btn-snap hp-btn-secondary h-10 shrink-0 px-4 text-xs">
                                     Verify Phone
                                 </button>
                             </div>
@@ -1713,12 +2013,12 @@
                     <div class="flex flex-wrap items-center justify-between gap-3">
                         <div>
                             <h2 class="text-xl font-semibold tracking-tight hp-text">Help &amp; Q&amp;A</h2>
-                            <p class="mt-0.5 text-xs hp-text-muted">Guides for wallets, Paystack vs OPay payouts, WhatsApp commands, and troubleshooting.</p>
+                            <p class="mt-0.5 text-xs hp-text-muted">Guides for wallets, Paystack vs Bank payouts, WhatsApp chat, and troubleshooting.</p>
                         </div>
                     </div>
 
                     <div class="hp-card p-4 flex flex-wrap items-center gap-3">
-                        <input id="faq-search" type="search" oninput="filterFaqItems()" placeholder="Search questions (e.g. Option 1, Paystack, faucet, !confirm, password)..."
+                        <input id="faq-search" type="search" oninput="filterFaqItems()" placeholder="Search questions (e.g. Option 1, Paystack, faucet, confirm order, password)..."
                             class="hp-input h-9 min-w-0 flex-1 px-3 text-xs">
                         <div class="flex flex-wrap gap-1.5 text-[11px]">
                             <button type="button" onclick="setFaqCategory('all', this)" class="faq-cat-btn btn-snap hp-btn-primary h-8 px-2.5 text-[11px]">All</button>
@@ -1742,11 +2042,11 @@
 
                         <details class="hp-faq-item py-4" data-faq-cat="payouts">
                             <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
-                                <span>How do Direct Paystack, HivePay T+1 Hold, and Manual OPay DM Lock compare?</span>
+                                <span>How do Direct Paystack, Solabort T+1 Hold, and Manual Bank Transfer Lock compare?</span>
                                 <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
                             </summary>
                             <p class="mt-2 hp-text-secondary leading-relaxed">
-                                <strong>Direct Paystack Key:</strong> Buyers check out via your own <code class="mono">sk_test_</code> / <code class="mono">sk_live_</code> key with instant automated SOL release. <strong>HivePay T+1 Hold:</strong> Buyers pay via HivePay's Paystack API; proceeds are held for 1 business day (T+1) and disbursed to your verified NUBAN bank/OPay account. <strong>Manual OPay DM Lock:</strong> Buyers transfer directly to you; SOL remains strictly locked against fake screenshots or <code class="mono">!paid</code> until you send <code class="mono">!confirm &lt;id&gt;</code>.
+                                <strong>Direct Paystack Key:</strong> Buyers check out via your own <code class="mono">sk_test_</code> / <code class="mono">sk_live_</code> key with instant automated SOL release. <strong>Solabort T+1 Hold:</strong> Buyers pay via Solabort's Paystack API; proceeds are held for 1 business day (T+1) and disbursed to your verified NUBAN bank/fintech account. <strong>Manual Bank Lock:</strong> Buyers transfer directly to you; SOL remains strictly locked against fake screenshots until you reply <code class="mono">Confirm order &lt;id&gt;</code>.
                             </p>
                         </details>
 
@@ -1789,7 +2089,7 @@
                                 <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
                             </summary>
                             <p class="mt-2 hp-text-secondary leading-relaxed">
-                                Complete all four 25% Launch Checklist steps (Verify Phone, Pick Routing, Customize Shop &amp; Test Playground, Connect WhatsApp) to reach 100%, automatically graduating your Overview card into live Merchant Ranks (Starter 1-9, Verified Trader 10-49, Power Merchant 50+ orders) and achievement badges.
+                                Complete all four 25% Launch Checklist steps (Activate License, Pick Routing, Customize Shop &amp; Test Playground, Connect WhatsApp) to reach 100%, automatically graduating your Overview card into live Merchant Ranks (Starter 1-9, Verified Trader 10-49, Power Merchant 50+ orders) and achievement badges.
                             </p>
                         </details>
                         <div id="faq-empty-state" class="hidden py-8 text-center text-xs hp-text-muted">
@@ -1865,11 +2165,11 @@
                                 <strong id="admin-count-own-ps" class="mono tabular-nums hp-accent-text">0</strong>
                             </div>
                             <div class="hp-subcard p-3 flex items-center justify-between">
-                                <span class="hp-text-secondary">HivePay T+1 Hold</span>
+                                <span class="hp-text-secondary">Solabort T+1 Hold</span>
                                 <strong id="admin-count-t1" class="mono tabular-nums hp-info-text">0</strong>
                             </div>
                             <div class="hp-subcard p-3 flex items-center justify-between">
-                                <span class="hp-text-secondary">Own OPay (DM)</span>
+                                <span class="hp-text-secondary">Own Bank Transfer (DM)</span>
                                 <strong id="admin-count-opay-dm" class="mono tabular-nums hp-warn-text">0</strong>
                             </div>
                         </div>
@@ -1883,7 +2183,7 @@
                                     <tr>
                                         <th>Order Ref / Due</th>
                                         <th>Merchant</th>
-                                        <th>Payout OPay / Bank</th>
+                                        <th>Payout Bank</th>
                                         <th>Amount</th>
                                         <th>Action</th>
                                     </tr>
@@ -1977,6 +2277,22 @@
                 </button>
                 <button type="button" id="confirm-modal-confirm" onclick="handleConfirmModalProceed()" class="btn-snap hp-btn-danger h-9 px-4 text-xs">
                     Confirm
+                </button>
+            </div>
+        </div>
+    </div>
+    <!-- Post-Signup Allow Notifications Modal -->
+    <div id="notif-onboard-modal" class="hp-modal-backdrop hidden items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="notif-onboard-title"
+        onclick="if(event.target===this){closeNotifOnboardModal(true);}">
+        <div class="hp-card w-full max-w-md p-6 space-y-4">
+            <h3 id="notif-onboard-title" class="text-base font-semibold hp-text">Allow Notifications</h3>
+            <p class="text-xs leading-relaxed hp-text-secondary">Get instant alerts for incoming WhatsApp orders, receipts, and wallet approvals.</p>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" id="btn-onboard-skip-notifs" onclick="closeNotifOnboardModal(true)" class="btn-snap hp-btn-secondary h-9 px-4 text-xs">
+                    Not Now
+                </button>
+                <button type="button" id="btn-onboard-allow-notifs" onclick="allowNotifFromOnboardModal()" class="btn-snap hp-btn-primary h-9 px-4 text-xs">
+                    Allow Notifications
                 </button>
             </div>
         </div>

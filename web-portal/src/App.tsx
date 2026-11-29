@@ -1,6 +1,5 @@
 import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { PollarProvider, usePollar } from '@pollar/react';
-import { Coins } from 'lucide-react';
 import {
   getOrCreatePollarClient,
   toBaseUnitsString,
@@ -10,17 +9,31 @@ import { DEFAULT_DEVNET_USDC_MINT } from './lib/env';
 import { ConnectPage } from './pages/ConnectPage';
 import { PayPage } from './pages/PayPage';
 
+function SolabortMark() {
+  return (
+    <svg className="h-9 w-9 shrink-0" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+      <rect width="28" height="28" rx="7" fill="#047857" />
+      <path
+        d="M19.5 8.5H12.2C10.16 8.5 8.5 10.16 8.5 12.2C8.5 14.24 10.16 15.9 12.2 15.9H15.8C16.85 15.9 17.7 16.75 17.7 17.8C17.7 18.85 16.85 19.7 15.8 19.7H8.5"
+        stroke="#ffffff"
+        strokeWidth="2.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="19.5" cy="8.5" r="1.4" fill="#a7f3d0" />
+    </svg>
+  );
+}
+
 function PortalLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-950 via-slate-950 to-slate-900">
       <header className="border-b border-slate-800/80 bg-slate-950/80 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-4">
           <Link to="/connect" className="flex items-center gap-2.5 text-white">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30">
-              <Coins className="h-5 w-5" />
-            </span>
+            <SolabortMark />
             <div>
-              <span className="text-base font-bold tracking-tight">HivePay Portal</span>
+              <span className="text-base font-bold tracking-tight">Solabort Portal</span>
               <span className="ml-2 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-emerald-300">
                 Devnet
               </span>
