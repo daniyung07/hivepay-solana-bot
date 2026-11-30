@@ -5492,6 +5492,8 @@ function renderDepositWithdrawPanel(data) {
     if (navLbl) navLbl.innerText = isNonCustodial ? 'Transaction History' : 'Deposit & Withdraw';
     if (ovBtn) ovBtn.innerText = isNonCustodial ? 'Transaction History' : 'Deposit / Withdraw';
     if (wlLink) wlLink.innerText = isNonCustodial ? 'Transaction History →' : 'Deposit & Withdraw →';
+    loadConvertMeta();
+    loadConvertHistory();
 
     const addrEl = document.getElementById('deposit-wallet-addr');
     const qrBox = document.getElementById('deposit-qr-box');
@@ -6299,6 +6301,281 @@ async function adminSettleT1Order(reference, inputId, btnEl) {
             }
             await refreshDashboard();
             showToast(`Marked ${reference} as SETTLED (${payout_reference}).`);
+        } catch (e) {
+            showToast(e.message, true);
+        }
+    });
+}
+
+/* ==========================================================================
+   Coin Swap (Jupiter) & SOL -> Naira Bank Cashout (Off-Ramp)
+   ========================================================================== */
+
+let convertMetaLoaded = false;
+let convertBuybackRate = 90695;
+let sellResolveTimer = null;
+
+async function loadConvertMeta() {
+    if (convertMetaLoaded) {
+        updateSellNairaEstimate();
+        return;
+    }
+    const sel = document.getElementById('sell-bank-select');
+    if (!sel) return;
+    try {
+        const res = await apiFetch('/api/dashboard/convert/meta');
+        if (!res.ok) return;
+        const data = await res.json();
+        convertMetaLoaded = true;
+        if (data.buyback_rate) {
+            convertBuybackRate = Number(data.buyback_rate) || convertBuybackRate;
+        }
+        const badge = document.getElementById('convert-buyback-badge');
+        if (badge) {
+            badge.innerText = `Buyback: ₦${Math.round(convertBuybackRate).toLocaleString('en-US')} / SOL`;
+        }
+        const pill = document.getElementById('swap-cluster-pill');
+        if (pill) {
+            pill.innerText = data.live_swap_ready ? 'Jupiter Mainnet' : 'Jupiter Quote';
+        }
+        const banks = Array.isArray(data.banks) ? data.banks : [];
+        if (banks.length && sel.options.length <= 1) {
+            sel.innerHTML = '<option value="">Select bank...</option>' + banks.map(
+                b => `<option value="${escapeHtml(b.code)}" data-name="${escapeHtml(b.name)}">${escapeHtml(b.name)}</option>`
+            ).join('');
+        }
+        updateSellNairaEstimate();
+    } catch (e) {}
+}
+
+function updateSellNairaEstimate() {
+    const estEl = document.getElementById('sell-ngn-est');
+    const inp = document.getElementById('sell-sol-amount');
+    if (!estEl || !inp) return;
+    const amt = parseFloat(inp.value || '0');
+    if (!Number.isFinite(amt) || amt <= 0) {
+        estEl.innerText = '≈ ₦0';
+        return;
+    }
+    estEl.innerText = `≈ ₦${Math.round(amt * convertBuybackRate).toLocaleString('en-US')}`;
+}
+
+async function fetchSwapQuote() {
+    const btn = document.getElementById('btn-swap-quote');
+    const box = document.getElementById('swap-quote-preview');
+    const amount = parseFloat((document.getElementById('swap-amount') || {}).value || '0');
+    const from_token = (document.getElementById('swap-from-token') || {}).value || 'SOL';
+    const to_token = (document.getElementById('swap-to-token') || {}).value || 'USDC';
+    if (!Number.isFinite(amount) || amount <= 0) {
+        showToast('Enter a valid amount to swap.', true);
+        return;
+    }
+    if (from_token === to_token) {
+        showToast('Choose two different coins.', true);
+        return;
+    }
+    return withButtonBusy(btn, async () => {
+        try {
+            const res = await apiFetch('/api/dashboard/swap/quote', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ from_token, to_token, amount }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Could not fetch swap quote.');
+            const q = data.quote;
+            if (box) {
+                box.classList.remove('hidden');
+                box.innerHTML = `<div class="font-semibold hp-text">${q.in_amount} ${escapeHtml(q.from_token)} &rarr; ~${q.out_amount} ${escapeHtml(q.to_token)}</div>`
+                    + `<div class="mt-0.5 hp-text-muted">Rate: 1 ${escapeHtml(q.from_token)} &approx; ${q.rate} ${escapeHtml(q.to_token)} &bull; ${escapeHtml(q.route_label || 'Jupiter')}</div>`;
+            }
+        } catch (e) {
+            showToast(e.message, true);
+        }
+    });
+}
+
+async function executeCoinSwap() {
+    const btn = document.getElementById('btn-swap-execute');
+    const out = document.getElementById('swap-result');
+    const amount = parseFloat((document.getElementById('swap-amount') || {}).value || '0');
+    const from_token = (document.getElementById('swap-from-token') || {}).value || 'SOL';
+    const to_token = (document.getElementById('swap-to-token') || {}).value || 'USDC';
+    if (!Number.isFinite(amount) || amount <= 0) {
+        showToast('Enter a valid amount to swap.', true);
+        return;
+    }
+    if (from_token === to_token) {
+        showToast('Choose two different coins.', true);
+        return;
+    }
+    return withButtonBusy(btn, async () => {
+        try {
+            const res = await apiFetch('/api/dashboard/swap/execute', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ from_token, to_token, amount }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Swap failed.');
+            const r = data.result || {};
+            if (out) {
+                out.classList.remove('hidden');
+                let html = escapeHtml(r.message || 'Swap recorded.');
+                if (data.sign_url) {
+                    html += ` <a href="${escapeHtml(data.sign_url)}" target="_blank" rel="noreferrer" class="hp-tx-link">Sign in Phantom &nearr;</a>`;
+                } else if (r.explorer_url) {
+                    html += ` <a href="${escapeHtml(r.explorer_url)}" target="_blank" rel="noreferrer" class="hp-tx-link">Explorer &nearr;</a>`;
+                }
+                out.innerHTML = html;
+            }
+            showToast(r.executed_on_chain ? 'Swap confirmed on-chain!' : 'Swap quote recorded.');
+            await loadConvertHistory();
+            checkDepositBalance();
+        } catch (e) {
+            showToast(e.message, true);
+        }
+    });
+}
+
+function onSellAccountInput() {
+    const inp = document.getElementById('sell-account-number');
+    if (!inp) return;
+    let digits = (inp.value || '').replace(/\D/g, '');
+    if (digits.length === 11 && digits.startsWith('0')) {
+        digits = digits.slice(1);
+    }
+    if (digits !== inp.value) inp.value = digits;
+    if (sellResolveTimer) clearTimeout(sellResolveTimer);
+    if (digits.length === 10) {
+        sellResolveTimer = setTimeout(() => resolveSellBankAccount(), 350);
+    }
+}
+
+async function resolveSellBankAccount() {
+    const acctInp = document.getElementById('sell-account-number');
+    const bankSel = document.getElementById('sell-bank-select');
+    const nameInp = document.getElementById('sell-account-name');
+    const statusEl = document.getElementById('sell-resolve-status');
+    if (!acctInp || !bankSel) return;
+    const digits = (acctInp.value || '').replace(/\D/g, '');
+    const bank_code = bankSel.value || '';
+    const bank_name = bankSel.options[bankSel.selectedIndex] ? bankSel.options[bankSel.selectedIndex].text : '';
+    if (digits.length !== 10 || !bank_code) return;
+    if (statusEl) statusEl.innerText = 'Verifying bank account...';
+    try {
+        const res = await apiFetch('/api/dashboard/sell/resolve-account', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ account_number: digits, bank_code, bank_name }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Could not resolve account.');
+        if (data.account_name && nameInp) {
+            nameInp.value = data.account_name;
+        }
+        if (statusEl) {
+            statusEl.innerText = data.verified
+                ? `Verified: ${data.account_name}`
+                : (data.message || 'Enter account name manually.');
+        }
+    } catch (e) {
+        if (statusEl) statusEl.innerText = e.message;
+    }
+}
+
+async function submitSellToBank() {
+    const btn = document.getElementById('btn-sell-sol');
+    const out = document.getElementById('sell-result');
+    const amount_sol = parseFloat((document.getElementById('sell-sol-amount') || {}).value || '0');
+    const bankSel = document.getElementById('sell-bank-select');
+    const bank_code = bankSel ? bankSel.value : '';
+    const bank_name = (bankSel && bankSel.selectedIndex > 0) ? bankSel.options[bankSel.selectedIndex].text : '';
+    const account_number = ((document.getElementById('sell-account-number') || {}).value || '').replace(/\D/g, '');
+    const account_name = ((document.getElementById('sell-account-name') || {}).value || '').trim();
+
+    if (!Number.isFinite(amount_sol) || amount_sol <= 0) {
+        showToast('Enter a valid SOL amount to sell.', true);
+        return;
+    }
+    if (!bank_code || account_number.length < 10) {
+        showToast('Select your bank and enter a 10-digit account number.', true);
+        return;
+    }
+
+    return withButtonBusy(btn, async () => {
+        try {
+            const res = await apiFetch('/api/dashboard/sell', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ amount_sol, bank_code, bank_name, account_number, account_name }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Sell order failed.');
+            const ord = data.sell_order || {};
+            if (out) {
+                out.classList.remove('hidden');
+                let html = `Order #${ord.id || ''}: ${ord.amount_sol} SOL &rarr; &#8358;${Math.round(ord.amount_naira || 0).toLocaleString('en-US')} (${escapeHtml(ord.status || '')}). `;
+                if (data.sign_url) {
+                    html += `<a href="${escapeHtml(data.sign_url)}" target="_blank" rel="noreferrer" class="hp-tx-link">Sign in Phantom &nearr;</a>`;
+                } else if (data.explorer_url) {
+                    html += `<a href="${escapeHtml(data.explorer_url)}" target="_blank" rel="noreferrer" class="hp-tx-link">View SOL Tx &nearr;</a>`;
+                }
+                out.innerHTML = html;
+            }
+            showToast(data.message || 'Sell order created.');
+            await loadConvertHistory();
+            checkDepositBalance();
+        } catch (e) {
+            showToast(e.message, true);
+        }
+    });
+}
+
+async function loadConvertHistory() {
+    const listEl = document.getElementById('convert-history-list');
+    if (!listEl) return;
+    try {
+        const res = await apiFetch('/api/dashboard/convert/history');
+        if (!res.ok) return;
+        const data = await res.json();
+        const swaps = Array.isArray(data.swaps) ? data.swaps : [];
+        const sells = Array.isArray(data.sells) ? data.sells : [];
+        const rows = [];
+
+        sells.slice(0, 6).forEach(s => {
+            const payoutBtn = s.status === 'SOL_RECEIVED'
+                ? `<button type="button" onclick="markSellPaidOut(${s.id}, this)" class="hp-link-subtle text-[11px]">Mark Paid Out</button>`
+                : '';
+            rows.push(
+                `<div class="hp-subcard flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px]">`
+                + `<div><span class="font-semibold hp-text">SELL #${s.id}</span> &bull; <span class="mono">${s.amount_sol} SOL &rarr; &#8358;${Math.round(s.amount_naira || 0).toLocaleString('en-US')}</span> &bull; ${escapeHtml(s.bank_name || '')} <span class="mono">${escapeHtml(s.account_number || '')}</span></div>`
+                + `<div class="flex items-center gap-2"><span class="mono hp-badge text-[10px]">${escapeHtml(s.status || '')}</span>${payoutBtn}</div>`
+                + `</div>`
+            );
+        });
+
+        swaps.slice(0, 6).forEach(sw => {
+            rows.push(
+                `<div class="hp-subcard flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px]">`
+                + `<div><span class="font-semibold hp-text">SWAP</span> &bull; <span class="mono">${sw.in_amount} ${escapeHtml(sw.from_token)} &rarr; ~${sw.out_amount} ${escapeHtml(sw.to_token)}</span> &bull; ${escapeHtml(sw.route_label || 'Jupiter')}</div>`
+                + `<span class="mono hp-badge text-[10px]">${escapeHtml(sw.status || '')}</span>`
+                + `</div>`
+            );
+        });
+
+        listEl.innerHTML = rows.length ? rows.join('') : 'No swaps or cashouts yet.';
+    } catch (e) {}
+}
+
+async function markSellPaidOut(orderId, btnEl) {
+    return withButtonBusy(btnEl, async () => {
+        try {
+            const res = await apiFetch(`/api/dashboard/sell/${encodeURIComponent(orderId)}/payout`, { method: 'POST' });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Could not confirm payout.');
+            showToast(`Sell order #${orderId} marked PAID OUT.`);
+            await loadConvertHistory();
         } catch (e) {
             showToast(e.message, true);
         }

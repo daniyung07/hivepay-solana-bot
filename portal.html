@@ -24,7 +24,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/tailwind.min.css?v=4.7">
     <link rel="stylesheet" href="/static/portal.css?v=4.7">
-    <script src="/static/portal.js?v=4.7" defer></script>
+    <script src="/static/portal.js?v=4.8" defer></script>
 </head>
 <body class="min-h-screen antialiased">
 
@@ -1494,6 +1494,94 @@
                                     Wallet Mode &rarr;
                                 </button>
                             </div>
+                        </div>
+                    </div>
+
+                    <!-- CONVERT COINS (JUPITER) & CASH OUT SOL TO NAIRA BANK -->
+                    <div id="transfers-convert-card" class="hp-card p-6 space-y-5">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <h2 class="text-lg font-semibold tracking-tight hp-text">Swap Coins &amp; Sell to Naira</h2>
+                                <p class="mt-0.5 text-xs hp-text-muted">Swap Solana coins via Jupiter or cash out SOL straight to your bank.</p>
+                            </div>
+                            <span id="convert-buyback-badge" class="mono hp-badge hp-badge-info text-xs">Buyback: &#8358;90,695 / SOL</span>
+                        </div>
+
+                        <div class="grid grid-cols-1 gap-4 md:grid-cols-2 text-xs">
+                            <!-- SWAP PANEL -->
+                            <div class="hp-subcard p-4 space-y-3">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="font-semibold hp-text">Swap SOL &harr; Other Coins</span>
+                                    <span id="swap-cluster-pill" class="mono hp-badge text-[10px]">Jupiter</span>
+                                </div>
+                                <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                    <input id="swap-amount" type="number" step="0.01" min="0.0001" value="0.25" placeholder="Amount"
+                                        class="hp-input mono h-9 w-full px-2.5 text-xs">
+                                    <select id="swap-from-token" aria-label="From coin" class="hp-input mono h-9 w-full px-2 text-xs">
+                                        <option value="SOL" selected>SOL</option>
+                                        <option value="USDC">USDC</option>
+                                        <option value="USDT">USDT</option>
+                                        <option value="BONK">BONK</option>
+                                        <option value="JUP">JUP</option>
+                                        <option value="WIF">WIF</option>
+                                    </select>
+                                    <select id="swap-to-token" aria-label="To coin" class="hp-input mono h-9 w-full px-2 text-xs">
+                                        <option value="USDC" selected>USDC</option>
+                                        <option value="SOL">SOL</option>
+                                        <option value="USDT">USDT</option>
+                                        <option value="BONK">BONK</option>
+                                        <option value="JUP">JUP</option>
+                                        <option value="WIF">WIF</option>
+                                    </select>
+                                </div>
+                                <div id="swap-quote-preview" class="hidden hp-card p-3 text-[11px] hp-text-secondary"></div>
+                                <div class="flex gap-2">
+                                    <button type="button" id="btn-swap-quote" onclick="fetchSwapQuote()"
+                                        class="btn-snap hp-btn-secondary h-9 flex-1 px-3 text-xs">
+                                        Get Quote
+                                    </button>
+                                    <button type="button" id="btn-swap-execute" onclick="executeCoinSwap()"
+                                        class="btn-snap hp-btn-primary h-9 flex-1 px-3 text-xs">
+                                        Swap Now
+                                    </button>
+                                </div>
+                                <div id="swap-result" aria-live="polite" class="hidden border-t hp-divider pt-2.5 text-[11px] hp-accent-text break-words"></div>
+                            </div>
+
+                            <!-- SELL SOL TO NAIRA BANK PANEL -->
+                            <div class="hp-subcard p-4 space-y-3">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="font-semibold hp-text">Sell SOL to Naira Bank</span>
+                                    <span id="sell-ngn-est" class="mono text-[11px] font-semibold hp-accent-text">&asymp; &#8358;9,070</span>
+                                </div>
+                                <div class="grid grid-cols-2 gap-2">
+                                    <input id="sell-sol-amount" type="number" step="0.05" min="0.001" value="0.1" oninput="updateSellNairaEstimate()" placeholder="SOL Amount"
+                                        class="hp-input mono h-9 w-full px-2.5 text-xs">
+                                    <select id="sell-bank-select" onchange="resolveSellBankAccount()" aria-label="Payout bank" class="hp-input h-9 w-full px-2 text-xs">
+                                        <option value="">Select bank...</option>
+                                    </select>
+                                </div>
+                                <div class="grid grid-cols-2 gap-2">
+                                    <input id="sell-account-number" type="text" inputmode="numeric" maxlength="11" oninput="onSellAccountInput()" placeholder="10-digit account no."
+                                        class="hp-input mono h-9 w-full px-2.5 text-xs">
+                                    <input id="sell-account-name" type="text" placeholder="Account holder name"
+                                        class="hp-input h-9 w-full px-2.5 text-xs">
+                                </div>
+                                <div id="sell-resolve-status" class="text-[11px] hp-text-muted">Enter your 10-digit account number to verify.</div>
+                                <button type="button" id="btn-sell-sol" onclick="submitSellToBank()"
+                                    class="btn-snap hp-btn-primary h-9 w-full px-4 text-xs">
+                                    Sell SOL to Bank
+                                </button>
+                                <div id="sell-result" aria-live="polite" class="hidden border-t hp-divider pt-2.5 text-[11px] hp-accent-text break-words"></div>
+                            </div>
+                        </div>
+
+                        <div class="border-t hp-divider pt-3">
+                            <div class="mb-2 flex items-center justify-between">
+                                <span class="text-xs font-medium hp-text-muted">Recent Swaps &amp; Naira Cashouts</span>
+                                <button type="button" onclick="loadConvertHistory()" class="hp-link-subtle text-[11px]">Refresh</button>
+                            </div>
+                            <div id="convert-history-list" class="space-y-2 text-xs hp-text-muted">No swaps or cashouts yet.</div>
                         </div>
                     </div>
 

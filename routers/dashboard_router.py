@@ -30,6 +30,8 @@ from session_manager import SessionLimitError, normalize_wa_pair_phone
 import solana_db
 import solana_engine
 import supabase_bridge
+import swap_engine
+from swap_engine import SwapEngineError
 from routers.deps import (
     extract_auth_token,
     get_authenticated_context,
@@ -1380,3 +1382,352 @@ def api_dashboard_push_test(request: Request):
         **res,
         "subscription_count": solana_db.count_push_subscriptions(mid),
     }
+
+
+class SwapQuoteRequest(BaseModel):
+    from_token: str = "SOL"
+    to_token: str = "USDC"
+    amount: float
+    slippage_bps: int = 100
+
+
+class SellSolRequest(BaseModel):
+    amount_sol: float
+    bank_code: str = ""
+    bank_name: str = ""
+    account_number: str
+    account_name: str = ""
+
+
+class SellResolveAccountRequest(BaseModel):
+    account_number: str
+    bank_code: str = ""
+    bank_name: str = ""
+
+
+@router.get("/api/dashboard/convert/meta")
+def api_dashboard_convert_meta(request: Request):
+    """Return supported swap tokens, Nigerian bank list, and live SOL -> Naira buyback rate."""
+    ctx = get_authenticated_context(request)
+    mid = int(ctx["merchant"]["id"])
+    settings = solana_db.get_merchant_settings(mid, include_secrets=False)
+    buyback_rate = command_router._resolve_sell_buyback_rate(settings)
+    cluster = (os.getenv("SOLANA_CLUSTER", SOLANA_CLUSTER) or "devnet").strip().lower()
+    return {
+        "success": True,
+        "cluster": cluster,
+        "live_swap_ready": cluster in ("mainnet", "mainnet-beta"),
+        "buyback_rate": buyback_rate,
+        "tokens": swap_engine.list_supported_tokens(),
+        "banks": paystack_engine.list_banks(),
+    }
+
+
+@router.post("/api/dashboard/swap/quote")
+def api_dashboard_swap_quote(req: SwapQuoteRequest, request: Request):
+    """Fetch a live SOL <-> SPL swap quote via Jupiter API."""
+    ctx = get_authenticated_context(request)
+    mid = int(ctx["merchant"]["id"])
+    settings = solana_db.get_merchant_settings(mid, include_secrets=False)
+    eff_rate = float(command_router.resolve_merchant_sol_pricing(settings, amount_sol=1.0)["effective_rate"])
+    try:
+        quote = swap_engine.get_swap_quote(
+            from_token=req.from_token,
+            to_token=req.to_token,
+            amount=req.amount,
+            slippage_bps=req.slippage_bps,
+            sol_naira_rate=eff_rate,
+        )
+        safe_quote = {k: v for k, v in quote.items() if k != "raw_quote"}
+        return {"success": True, "quote": safe_quote}
+    except SwapEngineError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+
+@router.post("/api/dashboard/swap/execute")
+def api_dashboard_swap_execute(req: SwapQuoteRequest, request: Request):
+    """Execute a SOL <-> SPL swap (Jupiter Mainnet on-chain or Devnet sandbox quote record)."""
+    ctx = get_authenticated_context(request)
+    merchant = ctx["merchant"]
+    mid = int(merchant["id"])
+    settings = solana_db.get_merchant_settings(mid, include_secrets=False)
+    eff_rate = float(command_router.resolve_merchant_sol_pricing(settings, amount_sol=1.0)["effective_rate"])
+    wallet_type = (merchant.get("wallet_type") or "custodial").strip()
+    bot_handle = solana_db._wallet_table_handle(merchant["phone"])
+
+    try:
+        if wallet_type == "custodial":
+            cust_user = solana_db.get_user(bot_handle)
+            if not cust_user or cust_user.get("keypair") is None:
+                raise HTTPException(status_code=400, detail="Bind an Easy Wallet first to swap coins automatically.")
+            res = swap_engine.execute_custodial_swap(
+                keypair=cust_user["keypair"],
+                from_token=req.from_token,
+                to_token=req.to_token,
+                amount=req.amount,
+                slippage_bps=req.slippage_bps,
+                sol_naira_rate=eff_rate,
+            )
+            order = solana_db.create_swap_order(
+                user_handle=bot_handle,
+                from_token=res["from_token"],
+                to_token=res["to_token"],
+                in_amount=res["in_amount"],
+                out_amount=res["out_amount"],
+                rate=res["rate"],
+                merchant_id=mid,
+                user_pubkey=cust_user["pubkey"],
+                route_label=res.get("route_label", ""),
+                cluster=res.get("cluster", "devnet"),
+                mode=res.get("mode", "devnet_simulated"),
+                tx_sig=res.get("tx_sig", ""),
+                status="COMPLETED" if res.get("executed_on_chain") else "DEVNET_SIMULATED",
+            )
+            return {"success": True, "swap_order": order, "result": res, "sign_url": ""}
+
+        # Non-custodial user (Pro Wallet)
+        user_pk = (merchant.get("wallet") or "").strip()
+        if not solana_engine.is_valid_pubkey(user_pk):
+            raise HTTPException(status_code=400, detail="Connect your Phantom/Solflare wallet first.")
+        quote = swap_engine.get_swap_quote(
+            from_token=req.from_token,
+            to_token=req.to_token,
+            amount=req.amount,
+            slippage_bps=req.slippage_bps,
+            sol_naira_rate=eff_rate,
+        )
+        safe_quote = {k: v for k, v in quote.items() if k != "raw_quote"}
+        if quote.get("live_swap_ready") and quote.get("raw_quote"):
+            swap_tx_b64 = swap_engine.build_jupiter_swap_transaction(quote["raw_quote"], user_pk)
+            order = solana_db.create_swap_order(
+                user_handle=bot_handle,
+                from_token=quote["from_token"],
+                to_token=quote["to_token"],
+                in_amount=quote["in_amount"],
+                out_amount=quote["out_amount"],
+                rate=quote["rate"],
+                merchant_id=mid,
+                user_pubkey=user_pk,
+                route_label=quote.get("route_label", ""),
+                cluster=quote.get("cluster", "mainnet-beta"),
+                mode="mainnet_jupiter_non_custodial",
+                status="AWAITING_SIGNATURE",
+            )
+            pending = solana_db.create_pending_transaction(
+                sender_handle=bot_handle,
+                sender_pubkey=user_pk,
+                recipient_handle="jupiter",
+                recipient_pubkey=user_pk,
+                amount_sol=max(0.000001, float(quote["in_amount"])),
+                tx_type="SEND",
+                reference_id=order["reference"],
+                reference_pubkey="",
+                unsigned_tx_b64=swap_tx_b64,
+                solana_pay_url="",
+                memo=f"Jupiter swap {quote['in_amount']:g} {quote['from_token']} -> {quote['to_token']}",
+                metadata={"action": "JUPITER_SWAP", "swap_order_id": order["id"], "merchant_id": mid},
+            )
+            sign_url = f"{command_router._effective_public_base_url()}/sign/{pending['id']}"
+            return {
+                "success": True,
+                "swap_order": order,
+                "result": {**safe_quote, "executed_on_chain": False, "mode": "mainnet_jupiter_non_custodial", "message": "Open signing link to approve swap in Phantom."},
+                "sign_url": sign_url,
+            }
+
+        order = solana_db.create_swap_order(
+            user_handle=bot_handle,
+            from_token=quote["from_token"],
+            to_token=quote["to_token"],
+            in_amount=quote["in_amount"],
+            out_amount=quote["out_amount"],
+            rate=quote["rate"],
+            merchant_id=mid,
+            user_pubkey=user_pk,
+            route_label=quote.get("route_label", ""),
+            cluster=quote.get("cluster", "devnet"),
+            mode="devnet_simulated",
+            status="DEVNET_SIMULATED",
+        )
+        return {
+            "success": True,
+            "swap_order": order,
+            "result": {
+                **safe_quote,
+                "executed_on_chain": False,
+                "mode": "devnet_simulated",
+                "message": "Devnet sandbox swap quote recorded. Live Jupiter swaps execute on Mainnet.",
+            },
+            "sign_url": "",
+        }
+    except SwapEngineError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+
+@router.post("/api/dashboard/sell/resolve-account")
+def api_dashboard_sell_resolve_account(req: SellResolveAccountRequest, request: Request):
+    """Resolve a 10-digit Nigerian NUBAN account for SOL -> Naira cashout (available to all users)."""
+    get_authenticated_context(request)
+    try:
+        res = paystack_engine.resolve_bank_account(
+            account_number=req.account_number,
+            bank_code=req.bank_code or "",
+            bank_name=req.bank_name or "",
+        )
+        return {"success": True, **res}
+    except paystack_engine.PaystackError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+
+@router.post("/api/dashboard/sell")
+def api_dashboard_sell_sol(req: SellSolRequest, request: Request):
+    """Cash out SOL to a Nigerian NUBAN bank account (custodial auto-transfer or Phantom /sign)."""
+    ctx = get_authenticated_context(request)
+    merchant = ctx["merchant"]
+    mid = int(merchant["id"])
+    amt_sol = float(req.amount_sol or 0.0)
+    if not math.isfinite(amt_sol) or amt_sol <= 0 or amt_sol > 10_000.0:
+        raise HTTPException(status_code=400, detail="Enter a valid positive SOL amount to sell.")
+
+    settings = solana_db.get_merchant_settings(mid, include_secrets=False)
+    buyback_rate = command_router._resolve_sell_buyback_rate(settings)
+    amount_naira = round(amt_sol * buyback_rate, 2)
+
+    try:
+        resolved = paystack_engine.resolve_bank_account(
+            account_number=req.account_number,
+            bank_code=req.bank_code or "",
+            bank_name=req.bank_name or "",
+        )
+    except paystack_engine.PaystackError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+    acct_num = resolved["account_number"]
+    bank_code = resolved["bank_code"]
+    bank_name = resolved["bank_name"]
+    acct_name = (resolved.get("account_name") or req.account_name or merchant.get("name") or merchant["phone"]).strip()
+
+    # Route SOL to platform treasury (or merchant treasury if different from seller wallet)
+    bot_handle = solana_db._wallet_table_handle(merchant["phone"])
+    wallet_type = (merchant.get("wallet_type") or "custodial").strip()
+    treasury_pk = os.getenv("PLATFORM_TREASURY_PUBKEY", "").strip()
+    if not (treasury_pk and solana_engine.is_valid_pubkey(treasury_pk)):
+        try:
+            treasury_pk = str(solana_engine._load_master_keypair().pubkey())
+        except Exception:
+            treasury_pk = command_router._resolve_merchant_treasury_pubkey(merchant)
+    if not treasury_pk or not solana_engine.is_valid_pubkey(treasury_pk):
+        raise HTTPException(status_code=400, detail="Platform treasury wallet is not configured for SOL buybacks.")
+
+    if wallet_type == "custodial":
+        cust_user = solana_db.get_user(bot_handle)
+        if not cust_user or cust_user.get("keypair") is None:
+            raise HTTPException(status_code=400, detail="Bind an Easy Wallet first to sell SOL.")
+        if cust_user["pubkey"] == treasury_pk:
+            raise HTTPException(status_code=400, detail="Treasury wallet cannot sell SOL to itself.")
+        try:
+            tx_res = solana_engine.send_sol(cust_user["keypair"], treasury_pk, amt_sol)
+        except solana_engine.SolanaEngineError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        order = solana_db.create_sell_order(
+            seller_handle=bot_handle,
+            amount_sol=amt_sol,
+            rate_naira=buyback_rate,
+            amount_naira=amount_naira,
+            merchant_id=mid,
+            seller_pubkey=cust_user["pubkey"],
+            bank_code=bank_code,
+            bank_name=bank_name,
+            account_number=acct_num,
+            account_name=acct_name,
+            sol_tx_sig=tx_res["signature"],
+            status="SOL_RECEIVED",
+        )
+        final_order = command_router._finalize_sell_payout_after_sol_received(
+            order["id"], sol_tx_sig=tx_res["signature"], merchant_id=mid
+        )
+        return {
+            "success": True,
+            "sell_order": final_order,
+            "explorer_url": tx_res["explorer_url"],
+            "sign_url": "",
+            "message": final_order.get("notes") or "SOL sold and bank payout queued.",
+        }
+
+    # Non-custodial seller -> create unsigned transfer for Phantom/Solflare signing
+    user_pk = (merchant.get("wallet") or "").strip()
+    if not solana_engine.is_valid_pubkey(user_pk):
+        raise HTTPException(status_code=400, detail="Connect your Phantom/Solflare wallet first.")
+    order = solana_db.create_sell_order(
+        seller_handle=bot_handle,
+        amount_sol=amt_sol,
+        rate_naira=buyback_rate,
+        amount_naira=amount_naira,
+        merchant_id=mid,
+        seller_pubkey=user_pk,
+        bank_code=bank_code,
+        bank_name=bank_name,
+        account_number=acct_num,
+        account_name=acct_name,
+        status="AWAITING_SOL",
+    )
+    memo_str = f"Solabort Sell #{order['id']} ({order['reference']})"
+    unsigned_pkg = solana_engine.build_unsigned_transfer(
+        sender_pubkey_str=user_pk,
+        recipient_pubkey_str=treasury_pk,
+        amount_sol=amt_sol,
+        memo=memo_str,
+    )
+    pending = solana_db.create_pending_transaction(
+        sender_handle=bot_handle,
+        sender_pubkey=user_pk,
+        recipient_handle="treasury",
+        recipient_pubkey=treasury_pk,
+        amount_sol=amt_sol,
+        tx_type="SEND",
+        reference_id=order["reference"],
+        reference_pubkey=unsigned_pkg["reference_pubkey"],
+        unsigned_tx_b64=unsigned_pkg["unsigned_tx_b64"],
+        solana_pay_url=unsigned_pkg["solana_pay_url"],
+        memo=memo_str,
+        metadata={"action": "SELL_OFFRAMP", "sell_order_id": order["id"], "merchant_id": mid},
+    )
+    order = solana_db.update_sell_order(order["id"], pending_tx_id=pending["id"]) or order
+    sign_url = f"{command_router._effective_public_base_url()}/sign/{pending['id']}"
+    return {
+        "success": True,
+        "sell_order": order,
+        "explorer_url": "",
+        "sign_url": sign_url,
+        "message": "Sign the SOL transfer in Phantom to trigger your Naira bank payout.",
+    }
+
+
+@router.get("/api/dashboard/convert/history")
+def api_dashboard_convert_history(request: Request):
+    """Return recent coin swaps and SOL -> Naira bank cashout orders."""
+    ctx = get_authenticated_context(request)
+    mid = int(ctx["merchant"]["id"])
+    return {
+        "success": True,
+        "swaps": solana_db.list_swap_orders(merchant_id=mid, limit=15),
+        "sells": solana_db.list_sell_orders(merchant_id=mid, limit=15),
+    }
+
+
+@router.post("/api/dashboard/sell/{order_id}/payout")
+def api_dashboard_sell_mark_paid_out(order_id: int, request: Request):
+    """Merchant confirms manual Naira bank transfer for a SOL_RECEIVED sell order."""
+    ctx = get_authenticated_context(request)
+    mid = int(ctx["merchant"]["id"])
+    order = solana_db.get_sell_order(order_id=order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="Sell order not found.")
+    if not ctx.get("is_admin") and int(order.get("merchant_id") or 0) != mid:
+        raise HTTPException(status_code=403, detail="Not authorized to confirm this payout.")
+    updated = solana_db.update_sell_order(
+        order_id,
+        status="PAID_OUT",
+        notes="Manual Naira bank payout confirmed via dashboard.",
+    )
+    return {"success": True, "sell_order": updated}

@@ -813,6 +813,68 @@ def init_db(db_path: Optional[str] = None) -> None:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_push_subs_merchant ON push_subscriptions(merchant_id);"
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS sell_orders (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    reference TEXT NOT NULL UNIQUE,
+                    merchant_id INTEGER,
+                    seller_handle TEXT NOT NULL,
+                    seller_pubkey TEXT NOT NULL DEFAULT '',
+                    amount_sol REAL NOT NULL CHECK(amount_sol > 0),
+                    rate_naira REAL NOT NULL,
+                    amount_naira REAL NOT NULL,
+                    bank_code TEXT NOT NULL DEFAULT '',
+                    bank_name TEXT NOT NULL DEFAULT '',
+                    account_number TEXT NOT NULL DEFAULT '',
+                    account_name TEXT NOT NULL DEFAULT '',
+                    payout_mode TEXT NOT NULL DEFAULT 'manual_merchant',
+                    payout_reference TEXT NOT NULL DEFAULT '',
+                    sol_tx_sig TEXT NOT NULL DEFAULT '',
+                    pending_tx_id TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'AWAITING_SOL',
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    completed_at TEXT
+                );
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sell_orders_merchant ON sell_orders(merchant_id, id DESC);"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sell_orders_seller ON sell_orders(seller_handle, id DESC);"
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS swap_orders (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    reference TEXT NOT NULL UNIQUE,
+                    merchant_id INTEGER,
+                    user_handle TEXT NOT NULL,
+                    user_pubkey TEXT NOT NULL DEFAULT '',
+                    from_token TEXT NOT NULL,
+                    to_token TEXT NOT NULL,
+                    in_amount REAL NOT NULL CHECK(in_amount > 0),
+                    out_amount REAL NOT NULL,
+                    rate REAL NOT NULL,
+                    route_label TEXT NOT NULL DEFAULT '',
+                    cluster TEXT NOT NULL DEFAULT 'devnet',
+                    mode TEXT NOT NULL DEFAULT 'devnet_simulated',
+                    tx_sig TEXT NOT NULL DEFAULT '',
+                    pending_tx_id TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'COMPLETED',
+                    created_at TEXT NOT NULL
+                );
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_swap_orders_merchant ON swap_orders(merchant_id, id DESC);"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_swap_orders_user ON swap_orders(user_handle, id DESC);"
+            )
 
             for tbl_name, col_name, col_def in (
                 ("license_tokens", "payment_reference", "TEXT"),
@@ -2756,7 +2818,7 @@ def set_commerce_state(
     alt_handle = norm_handle[1:] if norm_handle.startswith("@") else f"@{norm_handle}"
     eff_mid = int(merchant_id) if merchant_id is not None else 0
     clean_state = (state or "IDLE").strip().upper()
-    if clean_state not in ("IDLE", "AWAITING_BUY_AMOUNT", "NEGOTIATING"):
+    if clean_state not in ("IDLE", "AWAITING_BUY_AMOUNT", "NEGOTIATING", "AWAITING_SELL_BANK"):
         clean_state = "IDLE"
     now_iso = _utc_now_iso()
     with _DB_LOCK:
@@ -6431,6 +6493,322 @@ def delete_push_subscription_by_endpoint(endpoint: str, db_path: Optional[str] =
             return int(cur.rowcount or 0)
         finally:
             conn.close()
+
+
+def create_sell_order(
+    seller_handle: str,
+    amount_sol: float,
+    rate_naira: float,
+    amount_naira: float,
+    *,
+    merchant_id: Optional[int] = None,
+    seller_pubkey: str = "",
+    bank_code: str = "",
+    bank_name: str = "",
+    account_number: str = "",
+    account_name: str = "",
+    payout_mode: str = "manual_merchant",
+    payout_reference: str = "",
+    sol_tx_sig: str = "",
+    pending_tx_id: str = "",
+    status: str = "AWAITING_SOL",
+    notes: str = "",
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Create a SOL -> Naira off-ramp sell order."""
+    norm_seller = _normalize_handle(seller_handle)
+    amt = float(amount_sol)
+    if amt <= 0:
+        raise SolanaDBError("Sell amount must be greater than zero.")
+    ref = f"sol_sell_{uuid.uuid4().hex[:12]}"
+    now = _utc_now_iso()
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            cur = conn.execute(
+                """
+                INSERT INTO sell_orders (
+                    reference, merchant_id, seller_handle, seller_pubkey,
+                    amount_sol, rate_naira, amount_naira,
+                    bank_code, bank_name, account_number, account_name,
+                    payout_mode, payout_reference, sol_tx_sig, pending_tx_id,
+                    status, notes, created_at, updated_at, completed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                (
+                    ref,
+                    int(merchant_id) if merchant_id is not None else None,
+                    norm_seller,
+                    (seller_pubkey or "").strip(),
+                    round(amt, 6),
+                    round(float(rate_naira), 2),
+                    round(float(amount_naira), 2),
+                    (bank_code or "").strip(),
+                    (bank_name or "").strip(),
+                    (account_number or "").strip(),
+                    (account_name or "").strip(),
+                    (payout_mode or "manual_merchant").strip(),
+                    (payout_reference or "").strip(),
+                    (sol_tx_sig or "").strip(),
+                    (pending_tx_id or "").strip(),
+                    (status or "AWAITING_SOL").strip().upper(),
+                    (notes or "").strip(),
+                    now,
+                    now,
+                    now if (status or "").strip().upper() in ("PAID_OUT", "PAYOUT_SENT") else None,
+                ),
+            )
+            order_id = int(cur.lastrowid)
+            row = conn.execute("SELECT * FROM sell_orders WHERE id = ?;", (order_id,)).fetchone()
+            conn.execute("COMMIT;")
+            return dict(row)
+        except Exception:
+            try:
+                conn.execute("ROLLBACK;")
+            except sqlite3.Error:
+                pass
+            raise
+        finally:
+            conn.close()
+
+
+def get_sell_order(
+    order_id: Optional[int] = None,
+    reference: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Fetch a sell_orders row by numeric id or reference."""
+    conn = _get_connection(db_path)
+    try:
+        if order_id is not None:
+            row = conn.execute("SELECT * FROM sell_orders WHERE id = ?;", (int(order_id),)).fetchone()
+        elif reference:
+            row = conn.execute("SELECT * FROM sell_orders WHERE reference = ?;", (reference.strip(),)).fetchone()
+        else:
+            return None
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def update_sell_order(
+    order_id: int,
+    *,
+    status: Optional[str] = None,
+    sol_tx_sig: Optional[str] = None,
+    pending_tx_id: Optional[str] = None,
+    payout_mode: Optional[str] = None,
+    payout_reference: Optional[str] = None,
+    bank_code: Optional[str] = None,
+    bank_name: Optional[str] = None,
+    account_number: Optional[str] = None,
+    account_name: Optional[str] = None,
+    notes: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Update fields on an existing sell_orders row."""
+    updates: List[str] = []
+    params: List[Any] = []
+    now = _utc_now_iso()
+    for col, val in (
+        ("status", status.strip().upper() if status is not None else None),
+        ("sol_tx_sig", sol_tx_sig.strip() if sol_tx_sig is not None else None),
+        ("pending_tx_id", pending_tx_id.strip() if pending_tx_id is not None else None),
+        ("payout_mode", payout_mode.strip() if payout_mode is not None else None),
+        ("payout_reference", payout_reference.strip() if payout_reference is not None else None),
+        ("bank_code", bank_code.strip() if bank_code is not None else None),
+        ("bank_name", bank_name.strip() if bank_name is not None else None),
+        ("account_number", account_number.strip() if account_number is not None else None),
+        ("account_name", account_name.strip() if account_name is not None else None),
+        ("notes", notes.strip() if notes is not None else None),
+    ):
+        if val is not None:
+            updates.append(f"{col} = ?")
+            params.append(val)
+    if not updates:
+        return get_sell_order(order_id=order_id, db_path=db_path)
+    updates.append("updated_at = ?")
+    params.append(now)
+    if status and status.strip().upper() in ("PAID_OUT", "PAYOUT_SENT"):
+        updates.append("completed_at = COALESCE(completed_at, ?)")
+        params.append(now)
+    params.append(int(order_id))
+
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute(f"UPDATE sell_orders SET {', '.join(updates)} WHERE id = ?;", params)
+            row = conn.execute("SELECT * FROM sell_orders WHERE id = ?;", (int(order_id),)).fetchone()
+            conn.execute("COMMIT;")
+            return dict(row) if row else None
+        except Exception:
+            try:
+                conn.execute("ROLLBACK;")
+            except sqlite3.Error:
+                pass
+            raise
+        finally:
+            conn.close()
+
+
+def list_sell_orders(
+    merchant_id: Optional[int] = None,
+    seller_handle: Optional[str] = None,
+    limit: int = 30,
+    db_path: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """List recent SOL -> Naira sell orders."""
+    clauses: List[str] = []
+    params: List[Any] = []
+    if merchant_id is not None:
+        clauses.append("merchant_id = ?")
+        params.append(int(merchant_id))
+    if seller_handle:
+        clauses.append("seller_handle = ?")
+        params.append(_normalize_handle(seller_handle))
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    params.append(max(1, min(int(limit or 30), 200)))
+    conn = _get_connection(db_path)
+    try:
+        rows = conn.execute(
+            f"SELECT * FROM sell_orders {where} ORDER BY id DESC LIMIT ?;",
+            params,
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def create_swap_order(
+    user_handle: str,
+    from_token: str,
+    to_token: str,
+    in_amount: float,
+    out_amount: float,
+    rate: float,
+    *,
+    merchant_id: Optional[int] = None,
+    user_pubkey: str = "",
+    route_label: str = "",
+    cluster: str = "devnet",
+    mode: str = "devnet_simulated",
+    tx_sig: str = "",
+    pending_tx_id: str = "",
+    status: str = "COMPLETED",
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Record a SOL <-> SPL swap order or sandbox simulation."""
+    norm_user = _normalize_handle(user_handle)
+    ref = f"sol_swap_{uuid.uuid4().hex[:12]}"
+    now = _utc_now_iso()
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            cur = conn.execute(
+                """
+                INSERT INTO swap_orders (
+                    reference, merchant_id, user_handle, user_pubkey,
+                    from_token, to_token, in_amount, out_amount, rate,
+                    route_label, cluster, mode, tx_sig, pending_tx_id, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                (
+                    ref,
+                    int(merchant_id) if merchant_id is not None else None,
+                    norm_user,
+                    (user_pubkey or "").strip(),
+                    (from_token or "").strip().upper(),
+                    (to_token or "").strip().upper(),
+                    round(float(in_amount), 6),
+                    round(float(out_amount), 6),
+                    round(float(rate), 6),
+                    (route_label or "").strip(),
+                    (cluster or "devnet").strip().lower(),
+                    (mode or "devnet_simulated").strip(),
+                    (tx_sig or "").strip(),
+                    (pending_tx_id or "").strip(),
+                    (status or "COMPLETED").strip().upper(),
+                    now,
+                ),
+            )
+            swap_id = int(cur.lastrowid)
+            row = conn.execute("SELECT * FROM swap_orders WHERE id = ?;", (swap_id,)).fetchone()
+            conn.execute("COMMIT;")
+            return dict(row)
+        except Exception:
+            try:
+                conn.execute("ROLLBACK;")
+            except sqlite3.Error:
+                pass
+            raise
+        finally:
+            conn.close()
+
+
+def update_swap_order(
+    swap_id: int,
+    *,
+    status: Optional[str] = None,
+    tx_sig: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    updates: List[str] = []
+    params: List[Any] = []
+    if status is not None:
+        updates.append("status = ?")
+        params.append(status.strip().upper())
+    if tx_sig is not None:
+        updates.append("tx_sig = ?")
+        params.append(tx_sig.strip())
+    if not updates:
+        return None
+    params.append(int(swap_id))
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute(f"UPDATE swap_orders SET {', '.join(updates)} WHERE id = ?;", params)
+            row = conn.execute("SELECT * FROM swap_orders WHERE id = ?;", (int(swap_id),)).fetchone()
+            conn.execute("COMMIT;")
+            return dict(row) if row else None
+        except Exception:
+            try:
+                conn.execute("ROLLBACK;")
+            except sqlite3.Error:
+                pass
+            raise
+        finally:
+            conn.close()
+
+
+def list_swap_orders(
+    merchant_id: Optional[int] = None,
+    user_handle: Optional[str] = None,
+    limit: int = 30,
+    db_path: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    clauses: List[str] = []
+    params: List[Any] = []
+    if merchant_id is not None:
+        clauses.append("merchant_id = ?")
+        params.append(int(merchant_id))
+    if user_handle:
+        clauses.append("user_handle = ?")
+        params.append(_normalize_handle(user_handle))
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    params.append(max(1, min(int(limit or 30), 200)))
+    conn = _get_connection(db_path)
+    try:
+        rows = conn.execute(
+            f"SELECT * FROM swap_orders {where} ORDER BY id DESC LIMIT ?;",
+            params,
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
 
 
 # Automatically initialize tables when solana_db is imported.

@@ -31,6 +31,8 @@ from solana_engine import (
     SolanaEngineError,
 )
 import supabase_bridge
+import swap_engine
+from swap_engine import SwapEngineError
 import voice_engine
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,10 @@ SUPPORTED_COMMANDS = (
     "!deposit",
     "!fund",
     "!withdraw",
+    "!swap",
+    "!convert",
+    "!sell",
+    "!payout",
     "!bounty",
     "!done",
     "!bounties",
@@ -1205,6 +1211,8 @@ def _handle_help(settings: Optional[Dict[str, Any]] = None) -> Dict[str, Optiona
             "• *Check my balance* — View your wallet address, mode, and live SOL balance.",
             "• *Deposit* / *Claim Devnet SOL* — View deposit QR, buy with Naira, or get test SOL.",
             "• *Withdraw <amount|all> <phantom_address>* — Withdraw SOL to Phantom anytime.",
+            "• *Swap <amount> SOL to USDC* — Swap SOL ↔ USDC, USDT, BONK, JUP, or WIF via Jupiter.",
+            "• *Sell <amount> SOL [account] [bank]* — Cash out SOL straight to your Naira bank account.",
             "",
         ]
     )
@@ -3207,11 +3215,36 @@ def finalize_pending_transaction(tx_id: str, tx_sig: str = "") -> Dict[str, Any]
             tx_sig=verified_sig,
         )
 
+    sell_order_out: Optional[Dict[str, Any]] = None
+    swap_order_out: Optional[Dict[str, Any]] = None
+    meta_all = pending.get("metadata") or {}
+    action_tag = str(meta_all.get("action") or "").upper()
+    if action_tag == "SELL_OFFRAMP" and meta_all.get("sell_order_id"):
+        try:
+            sell_order_out = _finalize_sell_payout_after_sol_received(
+                int(meta_all["sell_order_id"]),
+                sol_tx_sig=verified_sig,
+                merchant_id=meta_all.get("merchant_id"),
+            )
+        except Exception as sell_exc:
+            logger.warning("Sell payout follow-up failed for order %s: %s", meta_all.get("sell_order_id"), sell_exc)
+    elif action_tag == "JUPITER_SWAP" and meta_all.get("swap_order_id"):
+        try:
+            swap_order_out = solana_db.update_swap_order(
+                int(meta_all["swap_order_id"]),
+                status="COMPLETED",
+                tx_sig=verified_sig,
+            )
+        except Exception as swap_exc:
+            logger.warning("Swap order update failed for %s: %s", meta_all.get("swap_order_id"), swap_exc)
+
     return {
         "pending_tx": safe_pending,
         "explorer_url": explorer_url,
         "bounty": safe_bounty,
         "payment_request": payment_req,
+        "sell_order": sell_order_out,
+        "swap_order": swap_order_out,
     }
 
 
@@ -3540,6 +3573,525 @@ def _handle_cancel_request(sender_handle: str, args_text: str) -> Dict[str, Opti
         }
 
 
+def _resolve_sell_buyback_rate(settings: Optional[Dict[str, Any]] = None) -> float:
+    """Compute merchant SOL -> Naira buyback rate (base_rate * 0.97 or effective_rate minus spread)."""
+    pricing = resolve_merchant_sol_pricing(settings, amount_sol=1.0)
+    eff_rate = float(pricing.get("effective_rate") or get_platform_sol_naira_rate())
+    # Keep a clean 3% off-ramp spread below sell rate so merchants stay profitable
+    buyback = round(max(1000.0, eff_rate * 0.97), 2)
+    return buyback
+
+
+def _resolve_merchant_treasury_pubkey(merchant_rec: Optional[Dict[str, Any]] = None) -> str:
+    """Return the Solana public address that receives seller SOL for Naira off-ramp."""
+    if merchant_rec and (merchant_rec.get("wallet") or "").strip():
+        w = str(merchant_rec["wallet"]).strip()
+        if solana_engine.is_valid_pubkey(w):
+            return w
+    try:
+        kp, _src = resolve_order_fulfillment_keypair(merchant_rec=merchant_rec)
+        return str(kp.pubkey())
+    except Exception:
+        pass
+    env_treasury = os.getenv("PLATFORM_TREASURY_PUBKEY", "").strip()
+    if env_treasury and solana_engine.is_valid_pubkey(env_treasury):
+        return env_treasury
+    try:
+        return str(solana_engine._load_master_keypair().pubkey())
+    except Exception:
+        return ""
+
+
+def _finalize_sell_payout_after_sol_received(
+    sell_order_id: int,
+    *,
+    sol_tx_sig: str,
+    merchant_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """
+    Once SOL is received on-chain for a sell order, attempt automatic Paystack Transfer
+    payout (if merchant has live Paystack Transfers) or queue manual merchant bank payout.
+    """
+    order = solana_db.get_sell_order(order_id=sell_order_id)
+    if not order:
+        raise SolanaDBError(f"Sell order #{sell_order_id} not found.")
+    if order["status"] in ("PAYOUT_SENT", "PAID_OUT"):
+        return order
+
+    mid = merchant_id if merchant_id is not None else order.get("merchant_id")
+    _mrec, settings = _resolve_active_merchant_context(mid)
+    cfg = settings or _default_merchant_settings()
+    custom_sk = str(cfg.get("paystack_secret_key") or "").strip() or None
+
+    payout_mode = "manual_merchant"
+    payout_ref = ""
+    new_status = "SOL_RECEIVED"
+    notes = "SOL received on-chain. Queued for merchant bank transfer."
+
+    if order.get("bank_code") and order.get("account_number"):
+        try:
+            rec = paystack_engine.create_transfer_recipient(
+                name=order.get("account_name") or order.get("seller_handle") or "Solabort Seller",
+                account_number=order["account_number"],
+                bank_code=order["bank_code"],
+                secret_key=custom_sk,
+            )
+            tr = paystack_engine.initiate_transfer(
+                amount_naira=float(order["amount_naira"]),
+                recipient_code=rec["recipient_code"],
+                reason=f"Solabort Sell #{order['id']} ({order['amount_sol']:g} SOL)",
+                reference=f"sol_payout_{order['reference'][-10:]}",
+                secret_key=custom_sk,
+            )
+            payout_ref = str(tr.get("transfer_code") or tr.get("reference") or "")
+            if tr.get("transferred") and not tr.get("manual_required"):
+                payout_mode = "paystack_transfer"
+                new_status = "PAYOUT_SENT" if tr.get("status") != "success" else "PAID_OUT"
+                notes = str(tr.get("message") or "Paystack Naira transfer initiated.")
+            else:
+                payout_mode = "manual_merchant"
+                new_status = "SOL_RECEIVED"
+                notes = str(tr.get("message") or "Manual merchant bank payout required.")
+        except PaystackError as exc:
+            payout_mode = "manual_merchant"
+            new_status = "SOL_RECEIVED"
+            notes = f"Paystack transfer skipped ({exc}) — merchant manual payout required."
+
+    updated = solana_db.update_sell_order(
+        sell_order_id,
+        status=new_status,
+        sol_tx_sig=sol_tx_sig,
+        payout_mode=payout_mode,
+        payout_reference=payout_ref,
+        notes=notes,
+    )
+    return updated or order
+
+
+def _handle_swap(
+    sender_handle: str,
+    args_text: str,
+    *,
+    merchant_rec: Optional[Dict[str, Any]] = None,
+    settings: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Optional[str]]:
+    """
+    Handle `!swap <amount> <FROM_TOKEN> [to] <TO_TOKEN>` (SOL <-> USDC/USDT/BONK/JUP/WIF).
+    Uses Jupiter Swap API on Mainnet (custodial auto-sign or /sign link for Phantom),
+    and returns live Jupiter market quotes + sandbox simulation on Devnet.
+    """
+    clean_args = (args_text or "").strip()
+    if not clean_args:
+        tokens = ", ".join(t["symbol"] for t in swap_engine.list_supported_tokens())
+        return {
+            "reply_text": (
+                "🔄 *Solabort Token Swap (Jupiter)*\n"
+                f"Supported coins: `{tokens}`\n\n"
+                "*Examples:*\n"
+                "• `Swap 0.5 SOL to USDC`\n"
+                "• `Swap 10 USDC to SOL`\n"
+                "• `Swap 0.2 SOL to BONK`"
+            ),
+            "voice_file": None,
+        }
+
+    m = re.match(
+        r"(?i)^(\d+(?:\.\d+)?)\s*\$?([a-zA-Z]{2,10})\s+(?:to|for|into|->)\s+\$?([a-zA-Z]{2,10})$",
+        clean_args,
+    )
+    if not m:
+        m = re.match(r"(?i)^(\d+(?:\.\d+)?)\s*\$?([a-zA-Z]{2,10})\s+\$?([a-zA-Z]{2,10})$", clean_args)
+    if not m:
+        return {
+            "reply_text": (
+                "⚠️ *Invalid Swap Format*\n"
+                "Use: `Swap <amount> <FROM> to <TO>`\n"
+                "Example: `Swap 0.5 SOL to USDC`"
+            ),
+            "voice_file": None,
+        }
+
+    raw_amt, raw_from, raw_to = m.groups()
+    amt = _parse_positive_amount(raw_amt)
+    if amt is None:
+        return {"reply_text": "⚠️ Swap amount must be greater than zero.", "voice_file": None}
+
+    user, banner = _ensure_sender_wallet(sender_handle)
+    mid = merchant_rec.get("id") if merchant_rec else None
+    eff_rate = float(resolve_merchant_sol_pricing(settings, amount_sol=1.0)["effective_rate"])
+
+    try:
+        if user["wallet_type"] == "custodial" and user.get("keypair"):
+            res = swap_engine.execute_custodial_swap(
+                keypair=user["keypair"],
+                from_token=raw_from,
+                to_token=raw_to,
+                amount=amt,
+                sol_naira_rate=eff_rate,
+            )
+            order = solana_db.create_swap_order(
+                user_handle=user["handle"],
+                from_token=res["from_token"],
+                to_token=res["to_token"],
+                in_amount=res["in_amount"],
+                out_amount=res["out_amount"],
+                rate=res["rate"],
+                merchant_id=mid,
+                user_pubkey=user["pubkey"],
+                route_label=res.get("route_label", ""),
+                cluster=res.get("cluster", "devnet"),
+                mode=res.get("mode", "devnet_simulated"),
+                tx_sig=res.get("tx_sig", ""),
+                status="COMPLETED" if res.get("executed_on_chain") else "DEVNET_SIMULATED",
+            )
+            if res.get("executed_on_chain"):
+                reply = (
+                    f"{banner}"
+                    f"✅ *Swap Confirmed (Jupiter Mainnet)*\n"
+                    f"Reference: `{order['reference']}`\n"
+                    f"Swapped: `{res['in_amount']:g} {res['from_token']}` → `~{res['out_amount']:g} {res['to_token']}`\n"
+                    f"Route: {res['route_label']}\n"
+                    f"Tx: `{res['tx_sig']}`\n"
+                    f"Explorer: {res['explorer_url']}"
+                )
+            else:
+                reply = (
+                    f"{banner}"
+                    f"🔄 *Swap Quote & Sandbox Preview ({res['cluster'].title()})*\n"
+                    f"Reference: `{order['reference']}`\n"
+                    f"Input: `{res['in_amount']:g} {res['from_token']}`\n"
+                    f"Est. Output: `~{res['out_amount']:g} {res['to_token']}`\n"
+                    f"Rate: `1 {res['from_token']} ≈ {res['rate']:g} {res['to_token']}`\n"
+                    f"Route: {res['route_label']}\n"
+                    f"ℹ️ _Jupiter DEX pools run on Solana Mainnet; live on-chain swaps execute automatically on Mainnet._"
+                )
+            return {"reply_text": reply, "voice_file": None}
+
+        # Non-custodial (Phantom / Solflare)
+        quote = swap_engine.get_swap_quote(
+            from_token=raw_from,
+            to_token=raw_to,
+            amount=amt,
+            sol_naira_rate=eff_rate,
+        )
+        if quote.get("live_swap_ready") and quote.get("raw_quote"):
+            swap_tx_b64 = swap_engine.build_jupiter_swap_transaction(quote["raw_quote"], user["pubkey"])
+            swap_rec = solana_db.create_swap_order(
+                user_handle=user["handle"],
+                from_token=quote["from_token"],
+                to_token=quote["to_token"],
+                in_amount=quote["in_amount"],
+                out_amount=quote["out_amount"],
+                rate=quote["rate"],
+                merchant_id=mid,
+                user_pubkey=user["pubkey"],
+                route_label=quote.get("route_label", ""),
+                cluster=quote.get("cluster", "mainnet-beta"),
+                mode="mainnet_jupiter_non_custodial",
+                status="AWAITING_SIGNATURE",
+            )
+            pending = solana_db.create_pending_transaction(
+                sender_handle=user["handle"],
+                sender_pubkey=user["pubkey"],
+                recipient_handle="jupiter",
+                recipient_pubkey=user["pubkey"],
+                amount_sol=max(0.000001, float(quote["in_amount"])),
+                tx_type="SEND",
+                reference_id=swap_rec["reference"],
+                reference_pubkey="",
+                unsigned_tx_b64=swap_tx_b64,
+                solana_pay_url="",
+                memo=f"Jupiter swap {quote['in_amount']:g} {quote['from_token']} -> {quote['to_token']}",
+                metadata={"action": "JUPITER_SWAP", "swap_order_id": swap_rec["id"], "merchant_id": mid},
+            )
+            sign_url = f"{_effective_public_base_url()}/sign/{pending['id']}"
+            return {
+                "reply_text": (
+                    f"{banner}"
+                    f"🔄 *Approve Swap in Phantom / Solflare*\n"
+                    f"Swap: `{quote['in_amount']:g} {quote['from_token']}` → `~{quote['out_amount']:g} {quote['to_token']}`\n"
+                    f"Route: {quote['route_label']}\n"
+                    f"👉 Sign here: {sign_url}"
+                ),
+                "voice_file": None,
+            }
+
+        order = solana_db.create_swap_order(
+            user_handle=user["handle"],
+            from_token=quote["from_token"],
+            to_token=quote["to_token"],
+            in_amount=quote["in_amount"],
+            out_amount=quote["out_amount"],
+            rate=quote["rate"],
+            merchant_id=mid,
+            user_pubkey=user["pubkey"],
+            route_label=quote.get("route_label", ""),
+            cluster=quote.get("cluster", "devnet"),
+            mode="devnet_simulated",
+            status="DEVNET_SIMULATED",
+        )
+        return {
+            "reply_text": (
+                f"{banner}"
+                f"🔄 *Live Swap Quote ({quote['cluster'].title()} Sandbox)*\n"
+                f"Reference: `{order['reference']}`\n"
+                f"Input: `{quote['in_amount']:g} {quote['from_token']}` → `~{quote['out_amount']:g} {quote['to_token']}`\n"
+                f"Rate: `1 {quote['from_token']} ≈ {quote['rate']:g} {quote['to_token']}`\n"
+                f"Route: {quote['route_label']}\n"
+                f"ℹ️ _Connect Mainnet to sign live Jupiter swaps in Phantom._"
+            ),
+            "voice_file": None,
+        }
+    except SwapEngineError as exc:
+        return {"reply_text": f"⚠️ *Swap Error:* {exc}", "voice_file": None}
+
+
+def _handle_sell(
+    sender_handle: str,
+    args_text: str,
+    *,
+    merchant_rec: Optional[Dict[str, Any]] = None,
+    settings: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Optional[str]]:
+    """
+    Handle `!sell <amount> [SOL] [account_number bank_name]` (SOL -> Naira bank off-ramp).
+    - If bank details are omitted, quotes the exact Naira payout and asks for `<10-digit account> <Bank>`.
+    - If bank details are supplied, resolves NUBAN via Paystack, collects SOL (custodial auto-transfer
+      or /sign link for Phantom), and triggers Paystack Transfer or queues manual merchant payout.
+    """
+    clean_args = (args_text or "").strip()
+    buyback_rate = _resolve_sell_buyback_rate(settings)
+    mid = merchant_rec.get("id") if merchant_rec else None
+
+    if not clean_args:
+        return {
+            "reply_text": (
+                f"💵 *Sell SOL for Naira (Bank Cashout)*\n"
+                f"Current Buyback Rate: `₦{buyback_rate:,.0f} / SOL`\n\n"
+                "*How to sell:*\n"
+                "• `Sell 0.5 SOL` — Get a payout quote\n"
+                "• `Sell 0.5 SOL 9134105732 OPay` — Instant sell to your bank"
+            ),
+            "voice_file": None,
+        }
+
+    # Parse `<amount> [sol] [to] [<10/11-digit account> <bank name>]`
+    amt_match = re.match(r"(?i)^(\d+(?:\.\d+)?)\s*(?:sol(?:ana)?)?\s*(.*)$", clean_args)
+    if not amt_match:
+        return {
+            "reply_text": "⚠️ Specify the SOL amount to sell. Example: `Sell 0.5 SOL 9134105732 OPay`",
+            "voice_file": None,
+        }
+    amt_sol = _parse_positive_amount(amt_match.group(1))
+    if amt_sol is None:
+        return {"reply_text": "⚠️ Sell amount must be greater than zero.", "voice_file": None}
+    rest = (amt_match.group(2) or "").strip()
+    rest = re.sub(r"(?i)^(?:to|into|for)\s+", "", rest).strip()
+
+    amount_naira = round(amt_sol * buyback_rate, 2)
+    user, banner = _ensure_sender_wallet(sender_handle)
+
+    acct_match = re.search(r"\b(0?\d{10})\b", rest)
+    if not acct_match:
+        # Step 1 of multi-turn sell flow: save state & ask for bank account
+        try:
+            solana_db.set_commerce_state(
+                user["handle"],
+                "AWAITING_SELL_BANK",
+                merchant_id=mid,
+                amount_sol=amt_sol,
+                quoted_naira=amount_naira,
+                effective_rate=buyback_rate,
+            )
+        except Exception:
+            pass
+        return {
+            "reply_text": (
+                f"{banner}"
+                f"💵 *Sell Quote: {amt_sol:g} SOL → ₦{amount_naira:,.2f}*\n"
+                f"Buyback Rate: `₦{buyback_rate:,.0f} / SOL`\n\n"
+                "Reply with your *10-digit account number and bank name* to cash out:\n"
+                "Example: `9134105732 OPay` or `0123456789 GTBank`"
+            ),
+            "voice_file": None,
+        }
+
+    raw_acct = acct_match.group(1)
+    bank_guess = (rest[:acct_match.start()] + " " + rest[acct_match.end():]).strip(" ,:-")
+    bank_guess = re.sub(r"(?i)^(?:to|at|on|bank)\s+", "", bank_guess).strip()
+    if not bank_guess:
+        return {
+            "reply_text": (
+                f"⚠️ Please include your bank name with `{raw_acct}`.\n"
+                f"Example: `Sell {amt_sol:g} SOL {raw_acct} OPay`"
+            ),
+            "voice_file": None,
+        }
+
+    cfg = settings or _default_merchant_settings()
+    custom_sk = str(cfg.get("paystack_secret_key") or "").strip() or None
+    try:
+        resolved = paystack_engine.resolve_bank_account(
+            account_number=raw_acct,
+            bank_name=bank_guess,
+            secret_key=custom_sk,
+        )
+    except PaystackError as exc:
+        return {"reply_text": f"⚠️ *Bank Lookup Error:* {exc}", "voice_file": None}
+
+    treasury_pk = _resolve_merchant_treasury_pubkey(merchant_rec)
+    if not treasury_pk or not solana_engine.is_valid_pubkey(treasury_pk):
+        return {
+            "reply_text": "⚠️ Merchant treasury wallet is not configured yet for SOL buybacks.",
+            "voice_file": None,
+        }
+
+    try:
+        solana_db.clear_commerce_state(user["handle"], merchant_id=mid)
+    except Exception:
+        pass
+
+    acct_num = resolved["account_number"]
+    bank_code = resolved["bank_code"]
+    bank_name = resolved["bank_name"]
+    acct_name = resolved.get("account_name") or user["handle"]
+
+    # Custodial seller: transfer SOL immediately to merchant treasury, then trigger payout
+    if user["wallet_type"] == "custodial" and user.get("keypair"):
+        if user["pubkey"] == treasury_pk:
+            return {
+                "reply_text": "⚠️ Cannot sell SOL to your own merchant treasury wallet.",
+                "voice_file": None,
+            }
+        tx_res = solana_engine.send_sol(user["keypair"], treasury_pk, amt_sol)
+        tx_sig = tx_res["signature"]
+        order = solana_db.create_sell_order(
+            seller_handle=user["handle"],
+            amount_sol=amt_sol,
+            rate_naira=buyback_rate,
+            amount_naira=amount_naira,
+            merchant_id=mid,
+            seller_pubkey=user["pubkey"],
+            bank_code=bank_code,
+            bank_name=bank_name,
+            account_number=acct_num,
+            account_name=acct_name,
+            sol_tx_sig=tx_sig,
+            status="SOL_RECEIVED",
+        )
+        final_order = _finalize_sell_payout_after_sol_received(
+            order["id"], sol_tx_sig=tx_sig, merchant_id=mid
+        )
+        if final_order["status"] in ("PAYOUT_SENT", "PAID_OUT"):
+            status_line = f"✅ *Naira Payout Sent via Paystack!* Ref: `{final_order['payout_reference']}`"
+        else:
+            status_line = (
+                f"⏳ *SOL Locked — Merchant Naira Payout Queued*\n"
+                f"Merchant can confirm once paid with: `!payout {final_order['id']}`"
+            )
+        return {
+            "reply_text": (
+                f"{banner}"
+                f"💵 *Sell Order #{final_order['id']} (`{final_order['reference']}`)*\n"
+                f"Sold: `{amt_sol:g} SOL` → `₦{amount_naira:,.2f}`\n"
+                f"Bank: *{bank_name}* • `{acct_num}` ({acct_name})\n"
+                f"SOL Tx: {tx_res['explorer_url']}\n\n"
+                f"{status_line}"
+            ),
+            "voice_file": None,
+        }
+
+    # Non-custodial seller (Phantom / Solflare): generate /sign/{tx_id} link to send SOL to merchant
+    order = solana_db.create_sell_order(
+        seller_handle=user["handle"],
+        amount_sol=amt_sol,
+        rate_naira=buyback_rate,
+        amount_naira=amount_naira,
+        merchant_id=mid,
+        seller_pubkey=user["pubkey"],
+        bank_code=bank_code,
+        bank_name=bank_name,
+        account_number=acct_num,
+        account_name=acct_name,
+        status="AWAITING_SOL",
+    )
+    memo_str = f"Solabort Sell #{order['id']} ({order['reference']})"
+    unsigned_pkg = solana_engine.build_unsigned_transfer(
+        sender_pubkey_str=user["pubkey"],
+        recipient_pubkey_str=treasury_pk,
+        amount_sol=amt_sol,
+        memo=memo_str,
+    )
+    pending = solana_db.create_pending_transaction(
+        sender_handle=user["handle"],
+        sender_pubkey=user["pubkey"],
+        recipient_handle=(merchant_rec or {}).get("phone") or "treasury",
+        recipient_pubkey=treasury_pk,
+        amount_sol=amt_sol,
+        tx_type="SEND",
+        reference_id=order["reference"],
+        reference_pubkey=unsigned_pkg["reference_pubkey"],
+        unsigned_tx_b64=unsigned_pkg["unsigned_tx_b64"],
+        solana_pay_url=unsigned_pkg["solana_pay_url"],
+        memo=memo_str,
+        metadata={"action": "SELL_OFFRAMP", "sell_order_id": order["id"], "merchant_id": mid},
+    )
+    solana_db.update_sell_order(order["id"], pending_tx_id=pending["id"])
+    sign_url = f"{_effective_public_base_url()}/sign/{pending['id']}"
+    return {
+        "reply_text": (
+            f"{banner}"
+            f"💵 *Sell Order #{order['id']} Ready — Sign SOL Transfer*\n"
+            f"Sell: `{amt_sol:g} SOL` → `₦{amount_naira:,.2f}`\n"
+            f"Bank: *{bank_name}* • `{acct_num}` ({acct_name})\n\n"
+            f"👉 Approve sending `{amt_sol:g} SOL` here:\n{sign_url}\n"
+            "Your Naira payout triggers automatically once confirmed on-chain!"
+        ),
+        "voice_file": None,
+    }
+
+
+def _handle_payout_confirm(
+    sender_handle: str,
+    args_text: str,
+    *,
+    merchant_rec: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Optional[str]]:
+    """Merchant command `!payout <sell_order_id>` to mark a manual Naira payout completed."""
+    oid = _parse_bounty_id((args_text or "").strip())
+    if oid is None:
+        return {"reply_text": "⚠️ Usage: `!payout <sell_order_id>` (e.g. `!payout 1`)", "voice_file": None}
+    order = solana_db.get_sell_order(order_id=oid)
+    if not order:
+        return {"reply_text": f"⚠️ Sell order #{oid} was not found.", "voice_file": None}
+
+    is_owner = bool(
+        merchant_rec
+        and _digits_tail_match(sender_handle, merchant_rec.get("phone"))
+        and (not order.get("merchant_id") or int(order["merchant_id"]) == int(merchant_rec["id"]))
+    )
+    if not is_owner:
+        return {"reply_text": "⛔ Only the merchant can confirm Naira payouts.", "voice_file": None}
+
+    if order["status"] == "PAID_OUT":
+        return {"reply_text": f"ℹ️ Sell order #{oid} is already marked PAID_OUT.", "voice_file": None}
+
+    updated = solana_db.update_sell_order(
+        oid,
+        status="PAID_OUT",
+        notes=f"Manual Naira bank payout confirmed by merchant ({sender_handle}).",
+    )
+    return {
+        "reply_text": (
+            f"✅ *Naira Payout Confirmed — Sell Order #{oid}*\n"
+            f"Seller: {updated['seller_handle']}\n"
+            f"Amount: `₦{updated['amount_naira']:,.2f}` (`{updated['amount_sol']:g} SOL`)\n"
+            f"Bank: *{updated['bank_name']}* • `{updated['account_number']}` ({updated['account_name']})"
+        ),
+        "voice_file": None,
+    }
+
+
 _NATURAL_NEGATION_RE = re.compile(
     r"(?i)\b(?:don['\u2019]?t|do\s+not|did\s+not|didn['\u2019]?t|never|not|haven['\u2019]?t|have\s+not|won['\u2019]?t|wouldn['\u2019]?t|can['\u2019]?t|cannot|shouldn['\u2019]?t|no\s+longer|no\s+way|neither|without|nobody|no\s+one|stop|abort|avoid|cancel\s+(?:the\s+)?buy)\b"
 )
@@ -3590,6 +4142,21 @@ def _parse_routed_command(message: str) -> Optional[Tuple[str, str]]:
             except ValueError:
                 return None
             return "!buy", cleaned_msg
+        swap_routed_match = re.match(
+            r"(?i)^(?:(?:please|abeg)\s+)?(?:i\s+want\s+to\s+|i\s+wan\s+|make\s+i\s+)?(?:swap|convert|exchange|change)\s+(\d+(?:\.\d+)?\s*\$?[a-zA-Z]{2,10}\s+(?:to|for|into|->)\s+\$?[a-zA-Z]{2,10})\s*[?!.]*$",
+            cleaned_msg,
+        )
+        if swap_routed_match:
+            return "!swap", swap_routed_match.group(1).strip()
+        sell_routed_match = re.match(
+            r"(?i)^(?:(?:please|abeg)\s+)?(?:i\s+want\s+to\s+|i\s+wan\s+|i\s+need\s+to\s+|make\s+i\s+)?(?:sell|cash\s*out)\s+(\d+(?:\.\d+)?(?:\s*sol(?:ana)?)?(?:\s+(?:to\s+)?(?:0?\d{10}\s+.+|\S+\s+0?\d{10}))?)\s*[?!.]*$",
+            cleaned_msg,
+        )
+        if sell_routed_match:
+            sell_args = sell_routed_match.group(1).strip()
+            # Do not steal `!withdraw <amt> <SolanaPubkey>` Base58 addresses
+            if not re.search(r"[1-9A-HJ-NP-Za-km-z]{32,44}", sell_args):
+                return "!sell", sell_args
 
     parts = cleaned_msg.split(maxsplit=1)
     raw_cmd = parts[0].lower().lstrip("!/")
@@ -3628,7 +4195,11 @@ def _parse_routed_command(message: str) -> Optional[Tuple[str, str]]:
     if cmd not in _RECOGNIZED_ALIASES:
         return None
 
-    if raw_cmd in ("buy", "request"):
+    if raw_cmd in ("buy", "request", "swap", "convert", "sell"):
+        return None
+    if raw_cmd == "payout":
+        if re.fullmatch(r"#?\d+", args_text):
+            return "!payout", args_text.lstrip("#")
         return None
     if raw_cmd in ("orders", "requests", "stock", "limit", "available", "balance", "bounties"):
         if args_text:
@@ -3714,6 +4285,15 @@ def _execute_routed_command(
 
         if cmd == "!withdraw":
             return _handle_withdraw(norm_sender, args_text, settings=settings)
+
+        if cmd in ("!swap", "!convert"):
+            return _handle_swap(norm_sender, args_text, merchant_rec=merchant_rec, settings=settings)
+
+        if cmd == "!sell":
+            return _handle_sell(norm_sender, args_text, merchant_rec=merchant_rec, settings=settings)
+
+        if cmd == "!payout":
+            return _handle_payout_confirm(norm_sender, args_text, merchant_rec=merchant_rec)
 
         if cmd == "!send":
             return _handle_send(norm_sender, args_text, settings=settings, merchant_rec=merchant_rec)

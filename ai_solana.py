@@ -29,13 +29,13 @@ AVAILABLE_MODELS = [
 
 VALID_COMMAND_PREFIXES = (
     "!start", "!help", "!balance", "!buy", "!price", "!paid", "!send", "!pollar", "!usdc",
-    "!deposit", "!fund", "!withdraw",
+    "!deposit", "!fund", "!withdraw", "!swap", "!convert", "!sell", "!payout",
     "!bounty", "!done", "!bounties", "!orders", "!requests", "!cancel",
     "!wallet", "!connect", "!verify", "!stock",
 )
 
 _COMMERCIAL_GATE_RE = re.compile(
-    r"(?i)\b(?:buy|wan\s+buy|make\s+i\s+buy|sell|sol(?:ana)?|usdc|price|rate|naira|ngn|discount|reduce|last\s+price|how\s+much(?:\s+be)?|cost|cheap|deal|pay|order|send|dash\s+me|transfer|wallet|abeg|wetin\s+dey\s+sup|how\s+far|bounty|bounties|escrow|confirm|paid)\b"
+    r"(?i)\b(?:buy|wan\s+buy|make\s+i\s+buy|sell|swap|convert|exchange|cash\s*out|offramp|payout|sol(?:ana)?|usdc|usdt|bonk|jup|wif|price|rate|naira|ngn|discount|reduce|last\s+price|how\s+much(?:\s+be)?|cost|cheap|deal|pay|order|send|dash\s+me|transfer|wallet|abeg|wetin\s+dey\s+sup|how\s+far|bounty|bounties|escrow|confirm|paid)\b"
 )
 
 _NUMBER_WORDS = {
@@ -351,6 +351,43 @@ class SolanaAIAgent:
         amountless_matched = False
 
         if not has_negation:
+            # Multi-turn bank detail reply when AWAITING_SELL_BANK
+            if active_state == "AWAITING_SELL_BANK" and commerce_state and commerce_state.get("amount_sol"):
+                bank_reply_match = re.search(r"\b(0?\d{10})\b", clean_msg)
+                if bank_reply_match:
+                    sell_amt = float(commerce_state["amount_sol"])
+                    return f"!sell {sell_amt:g} {clean_msg}"
+
+            # Fast regex for swap/convert: "swap 0.5 sol to usdc", "i wan convert two sol to bonk"
+            swap_match = re.search(
+                r"(?i)\b(?:swap|convert|exchange|change)\s+(\d+(?:\.\d+)?)\s*\$?(sol(?:ana)?|usdc|usdt|bonk|jup(?:iter)?|wif)\s+(?:to|for|into|->)\s+\$?(sol(?:ana)?|usdc|usdt|bonk|jup(?:iter)?|wif)\b",
+                num_msg,
+            )
+            if swap_match:
+                s_amt, s_from, s_to = swap_match.groups()
+                try:
+                    if float(s_amt) > 0:
+                        return f"!swap {s_amt} {s_from.upper()} to {s_to.upper()}"
+                except ValueError:
+                    pass
+
+            # Fast regex for sell SOL -> Naira bank cashout
+            sell_match = re.search(
+                r"(?i)\b(?:sell|cash\s*out|offramp)\s+(\d+(?:\.\d+)?)\s*(?:sol(?:ana)?)(?:\s+(?:to\s+)?(?:for\s+naira|my\s+bank|bank|opay|palmpay|kuda|gtb|gtbank|access|zenith|uba|first\s*bank|moniepoint|0?\d{10}.*))?$",
+                num_msg,
+            )
+            if sell_match and not re.search(r"[1-9A-HJ-NP-Za-km-z]{32,44}", clean_msg):
+                s_amt = sell_match.group(1)
+                acct_m = re.search(r"\b(0?\d{10})\b", clean_msg)
+                if acct_m:
+                    tail_txt = clean_msg[sell_match.start(1):].strip()
+                    return f"!sell {tail_txt}"
+                try:
+                    if float(s_amt) > 0:
+                        return f"!sell {s_amt}"
+                except ValueError:
+                    pass
+
             # Fast regex for send/pay with explicit token: "pay 5 usdc to @friend", "i wan send two usdc to @dave"
             send_token_match = re.search(
                 r"(?i)\b(?:pay|send|dash|transfer|wire)\s+(\d+(?:\.\d+)?)\s*(usdc|sol)\s+(?:to\s+|give\s+)?(@?[\w\-\.\+]+)\b",

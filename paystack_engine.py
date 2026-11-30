@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import time
+import uuid
 from typing import Any, Dict, Optional
 
 import requests
@@ -575,3 +576,158 @@ def verify_webhook_signature(
         return False
     expected = hmac.new(key.encode("utf-8"), raw_body, hashlib.sha512).hexdigest().lower()
     return hmac.compare_digest(expected, sig)
+
+
+def create_transfer_recipient(
+    name: str,
+    account_number: str,
+    bank_code: str,
+    secret_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Create a Paystack NUBAN transfer recipient for Naira bank payouts (SOL -> Naira off-ramp).
+    Falls back cleanly in demo mode when no live Paystack key is configured.
+    """
+    digits = "".join(ch for ch in (account_number or "") if ch.isdigit())
+    if len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    if not re.fullmatch(r"\d{10}", digits):
+        raise PaystackError("Enter a valid 10-digit NUBAN account number.")
+
+    clean_code = (bank_code or "").strip()
+    if not clean_code:
+        raise PaystackError("Bank code is required to create a payout recipient.")
+    clean_name = (name or "").strip() or f"Seller {digits[-4:]}"
+
+    eff_key = (secret_key or "").strip() or os.getenv("PAYSTACK_SECRET_KEY", "").strip() or PAYSTACK_SECRET_KEY
+    if not eff_key.startswith("sk_") or _is_demo_mode(secret_key=secret_key):
+        return {
+            "recipient_code": f"RCP_DEMO_{digits[-6:]}",
+            "account_number": digits,
+            "bank_code": clean_code,
+            "name": clean_name,
+            "demo_mode": True,
+        }
+
+    url = f"{PAYSTACK_BASE_URL}/transferrecipient"
+    payload = {
+        "type": "nuban",
+        "name": clean_name,
+        "account_number": digits,
+        "bank_code": clean_code,
+        "currency": "NGN",
+    }
+    try:
+        resp = requests.post(url, json=payload, headers=_get_headers(secret_key=secret_key), timeout=12.0)
+        body = resp.json()
+    except requests.exceptions.RequestException as exc:
+        raise PaystackError(f"Network error creating Paystack recipient: {exc}") from exc
+    except Exception as exc:
+        raise PaystackError(f"Unexpected error creating Paystack recipient: {exc}") from exc
+
+    if not body.get("status"):
+        raise PaystackError(str(body.get("message") or "Could not create Paystack payout recipient."))
+
+    data = body.get("data") or {}
+    rec_code = str(data.get("recipient_code") or "").strip()
+    if not rec_code:
+        raise PaystackError("Paystack did not return a recipient_code.")
+
+    return {
+        "recipient_code": rec_code,
+        "account_number": digits,
+        "bank_code": clean_code,
+        "name": str(data.get("name") or clean_name),
+        "demo_mode": False,
+    }
+
+
+def initiate_transfer(
+    amount_naira: float,
+    recipient_code: str,
+    reason: str = "Solabort SOL off-ramp payout",
+    reference: str = "",
+    secret_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Initiate a Naira bank payout via Paystack POST /transfer (SOL -> Naira off-ramp).
+    Returns `payout_status` (`success`, `pending`, `otp`, or `manual_required`) cleanly.
+    """
+    try:
+        ngn = float(amount_naira)
+    except (TypeError, ValueError) as exc:
+        raise PaystackError("Payout amount must be a valid number.") from exc
+    amount_kobo = int(round(ngn * 100))
+    if amount_kobo < 10000:
+        raise PaystackError("Minimum Naira bank payout is ₦100.")
+
+    rec = (recipient_code or "").strip()
+    if not rec:
+        raise PaystackError("Missing Paystack recipient_code.")
+
+    clean_ref = re.sub(r"[^a-zA-Z0-9_\-]", "", (reference or "").strip()).lower()
+    if not clean_ref or len(clean_ref) < 16:
+        clean_ref = f"sol_payout_{uuid.uuid4().hex[:14]}"
+
+    eff_key = (secret_key or "").strip() or os.getenv("PAYSTACK_SECRET_KEY", "").strip() or PAYSTACK_SECRET_KEY
+    if not eff_key.startswith("sk_") or _is_demo_mode(secret_key=secret_key) or rec.startswith("RCP_DEMO_"):
+        return {
+            "transferred": False,
+            "manual_required": True,
+            "demo_mode": True,
+            "status": "manual_required",
+            "transfer_code": "",
+            "reference": clean_ref,
+            "amount_naira": round(amount_kobo / 100.0, 2),
+            "message": "Paystack demo mode active — merchant manual Naira transfer required.",
+        }
+
+    url = f"{PAYSTACK_BASE_URL}/transfer"
+    payload = {
+        "source": "balance",
+        "amount": amount_kobo,
+        "recipient": rec,
+        "reason": (reason or "Solabort SOL cashout")[:100],
+        "reference": clean_ref,
+    }
+    try:
+        resp = requests.post(url, json=payload, headers=_get_headers(secret_key=secret_key), timeout=15.0)
+        body = resp.json()
+    except requests.exceptions.RequestException as exc:
+        return {
+            "transferred": False,
+            "manual_required": True,
+            "demo_mode": False,
+            "status": "manual_required",
+            "transfer_code": "",
+            "reference": clean_ref,
+            "amount_naira": round(amount_kobo / 100.0, 2),
+            "message": f"Paystack transfer network error ({exc}) — merchant manual payout required.",
+        }
+
+    if not body.get("status"):
+        err_msg = str(body.get("message") or "Paystack transfer could not be initiated.")
+        # Starter businesses or insufficient Paystack NGN balance gracefully fall back to manual payout
+        return {
+            "transferred": False,
+            "manual_required": True,
+            "demo_mode": False,
+            "status": "manual_required",
+            "transfer_code": "",
+            "reference": clean_ref,
+            "amount_naira": round(amount_kobo / 100.0, 2),
+            "message": f"Paystack auto-payout unavailable ({err_msg}) — queued for merchant bank payout.",
+        }
+
+    data = body.get("data") or {}
+    t_status = str(data.get("status") or "pending").lower()
+    return {
+        "transferred": t_status in ("success", "pending", "otp"),
+        "manual_required": False,
+        "demo_mode": False,
+        "status": t_status,
+        "transfer_code": str(data.get("transfer_code") or ""),
+        "reference": str(data.get("reference") or clean_ref),
+        "amount_naira": round(amount_kobo / 100.0, 2),
+        "message": f"Paystack Naira transfer {t_status} ({data.get('transfer_code') or clean_ref}).",
+    }
