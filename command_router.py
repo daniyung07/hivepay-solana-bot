@@ -958,8 +958,7 @@ def _handle_connect(
     cleaned_args = (args_text or "").strip()
 
     if not cleaned_args:
-        portal_url = _effective_web_portal_url()
-        connect_link = f"{portal_url}/connect?phone={quote(norm_sender.lstrip('@'), safe='')}"
+        connect_link = _build_pollar_connect_url(norm_sender)
         return {
             "reply_text": (
                 "🔐 *Connect External Wallet (Self-Custody or Pollar)*\n"
@@ -2219,7 +2218,7 @@ def _create_merchant_checkout_order(
 
     clean_tag = re.sub(r"[^a-zA-Z0-9]", "", buyer_handle).lower() or "user"
     ref = f"sol_buy_{clean_tag}_{int(time.time())}_{uuid.uuid4().hex[:6]}"
-    email = f"{clean_tag}@solanabot.trade"
+    email = f"{clean_tag}@solabort.trade"
 
     try:
         ps_meta: Dict[str, Any] = {
@@ -2632,32 +2631,44 @@ def _handle_paid(
     Transfers the purchased SOL from the shop's master wallet to the buyer,
     marks the order completed in SQLite, and sends a Solana Explorer link + voice receipt.
     """
-    if not _merchant_has_linked_paystack(merchant_rec, settings):
-        return {
-            "reply_text": (
-                "🔒 *Manual Merchant Confirmation Required*\n"
-                "This merchant uses OPay / direct bank transfer and has *not* linked a Paystack account.\n\n"
-                "⛔ To prevent fake receipts, the bot will strictly *NOT* auto-confirm payments via `!paid` or screenshots.\n"
-                "👉 Please wait until the merchant verifies the credit alert in their OPay/bank app and sends `!confirm <request_id>`."
-            ),
-            "voice_file": None,
-        }
-    if settings is not None and not settings.get("enable_paystack_sales", True):
-        return {
-            "reply_text": "⛔ *Automated Paystack SOL Sales Paused*\nThe merchant has turned off Paystack verification in dashboard settings.",
-            "voice_file": None,
-        }
+    clean_ref_probe = (args_text or "").strip()
+    extracted_probe = paystack_engine.extract_reference_from_text(clean_ref_probe) if clean_ref_probe else None
+    probe_ref = extracted_probe or clean_ref_probe
+    is_dep_probe = probe_ref.upper().startswith("DEP-")
+
+    # Allow self-service platform wallet deposits (DEP-*) even if merchant's own store uses Manual Bank Lock.
+    if not is_dep_probe and not probe_ref:
+        latest_probe = solana_db.get_latest_pending_order(sender_handle)
+        if latest_probe and str(latest_probe.get("reference") or "").upper().startswith("DEP-"):
+            is_dep_probe = True
+
+    if not is_dep_probe:
+        if not _merchant_has_linked_paystack(merchant_rec, settings):
+            return {
+                "reply_text": (
+                    "🔒 *Manual Merchant Confirmation Required*\n"
+                    "This merchant uses OPay / direct bank transfer and has *not* linked a Paystack account.\n\n"
+                    "⛔ To prevent fake receipts, the bot will strictly *NOT* auto-confirm payments via `!paid` or screenshots.\n"
+                    "👉 Please wait until the merchant verifies the credit alert in their OPay/bank app and sends `!confirm <request_id>`."
+                ),
+                "voice_file": None,
+            }
+        if settings is not None and not settings.get("enable_paystack_sales", True):
+            return {
+                "reply_text": "⛔ *Automated Paystack SOL Sales Paused*\nThe merchant has turned off Paystack verification in dashboard settings.",
+                "voice_file": None,
+            }
+
     buyer_user, banner = _ensure_sender_wallet(sender_handle, settings=settings)
     buyer_handle = buyer_user["handle"]
     buyer_mode_label = _wallet_mode_label(buyer_user.get("wallet_type", "custodial"))
 
-    clean_ref = args_text.strip()
+    clean_ref = clean_ref_probe
     order = None
 
     if clean_ref:
-        extracted = paystack_engine.extract_reference_from_text(clean_ref)
-        if extracted:
-            clean_ref = extracted
+        if extracted_probe:
+            clean_ref = extracted_probe
         order = solana_db.get_order_by_reference(clean_ref)
         if not order:
             return {
@@ -2682,6 +2693,7 @@ def _handle_paid(
             }
 
     ref = order["reference"]
+    is_platform_deposit = str(ref).upper().startswith("DEP-")
     amount_sol = order["amount_sol"]
     amount_naira = order["amount_naira"]
 
@@ -2736,7 +2748,7 @@ def _handle_paid(
     # 2. Query Paystack directly
     pay_mode = _get_merchant_payment_mode(merchant_rec, settings)
     order_routing = str(order.get("routing_mode") or pay_mode or "").strip().lower()
-    if order_routing != "own_paystack":
+    if is_platform_deposit or order_routing != "own_paystack":
         platform_min_naira = round(float(amount_sol) * get_platform_sol_naira_rate() * 0.95, 2)
         if float(amount_naira) < platform_min_naira:
             return {
@@ -2748,7 +2760,7 @@ def _handle_paid(
             }
     custom_ps_key = (
         None
-        if pay_mode == "platform_paystack_t1"
+        if (is_platform_deposit or order_routing == "platform_paystack_t1")
         else ((settings or {}).get("paystack_secret_key") or None)
     )
     try:
@@ -3647,7 +3659,7 @@ def _parse_routed_command(message: str) -> Optional[Tuple[str, str]]:
             return cmd, args_text
         return None
     if raw_cmd == "paid":
-        if not args_text or re.fullmatch(r"sol_buy_[a-zA-Z0-9_\-]+", args_text):
+        if not args_text or re.fullmatch(r"(?:sol_buy_|dep-)[a-zA-Z0-9_\-]+", args_text, re.IGNORECASE):
             return cmd, args_text
         return None
     if raw_cmd in ("send", "pollar", "usdc"):

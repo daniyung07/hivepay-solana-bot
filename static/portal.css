@@ -86,7 +86,6 @@ body {
     letter-spacing: -0.01em;
     background-color: var(--hp-bg);
     color: var(--hp-text);
-    transition: background-color 150ms ease, color 150ms ease;
 }
 
 .mono {
@@ -454,14 +453,14 @@ html.dark .hp-dot-warn {
 .hp-input::placeholder,
 input::placeholder,
 textarea::placeholder {
-    color: rgba(9, 9, 11, 0.32);
+    color: rgba(9, 9, 11, 0.45);
     opacity: 1;
 }
 
 html.dark .hp-input::placeholder,
 html.dark input::placeholder,
 html.dark textarea::placeholder {
-    color: rgba(250, 250, 250, 0.26);
+    color: rgba(250, 250, 250, 0.42);
     opacity: 1;
 }
 
@@ -919,13 +918,24 @@ html.dark .auth-pill-active {
 
 #dash-toast {
     position: fixed;
-    top: 4.25rem;
-    right: 1rem;
-    left: 1rem;
-    margin-left: auto;
-    max-width: 28rem;
+    top: 4.1rem;
+    right: 1.25rem;
+    left: auto;
+    width: min(26rem, calc(100vw - 2.5rem));
     z-index: 60;
+    cursor: pointer;
     box-shadow: 0 12px 30px rgba(9, 9, 11, 0.22);
+}
+
+@media (max-width: 767px) {
+    #dash-toast {
+        top: auto;
+        bottom: 1rem;
+        left: 0.75rem;
+        right: 0.75rem;
+        width: auto;
+        max-width: calc(100vw - 1.5rem);
+    }
 }
 
 #dash-toast.hidden {
@@ -1499,11 +1509,13 @@ html.dark .hp-phone-frame {
     transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
-.hp-wa-pill:hover {
+.hp-wa-pill:not(.hp-wa-pill-active):not(.hp-preview-pill-active):hover {
     border-color: var(--hp-border-strong);
     color: var(--hp-text);
 }
 
+.hp-wa-pill.hp-wa-pill-active,
+.hp-wa-pill.hp-preview-pill-active,
 .hp-wa-pill-active,
 .hp-preview-pill-active {
     background-color: var(--hp-accent-soft);
@@ -1809,8 +1821,8 @@ html.dark .hp-phone-frame {
 
 /* Deposit Method Segmented Tabs & Explorer Href Links */
 .hp-dep-tabs {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    display: flex;
+    align-items: center;
     gap: 0.25rem;
     padding: 0.25rem;
     border-radius: 0.5rem;
@@ -1819,8 +1831,10 @@ html.dark .hp-phone-frame {
 }
 
 .hp-dep-tab {
+    flex: 1 1 auto;
+    min-width: 0;
     border-radius: 0.375rem;
-    padding: 0.4375rem 0.5rem;
+    padding: 0.4375rem 0.45rem;
     font-size: 0.75rem;
     font-weight: 600;
     line-height: 1.2;
@@ -1834,14 +1848,15 @@ html.dark .hp-phone-frame {
     transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 
-.hp-dep-tab:hover {
+.hp-dep-tab:not(.hp-dep-tab-active):hover {
     color: var(--hp-text);
 }
 
+.hp-dep-tab.hp-dep-tab-active,
 .hp-dep-tab-active {
     background-color: var(--hp-accent-soft);
     color: var(--hp-accent);
-    box-shadow: var(--hp-shadow);
+    box-shadow: inset 0 0 0 1px var(--hp-accent-border), var(--hp-shadow);
 }
 
 .hp-dep-tab.hidden {
@@ -1851,7 +1866,7 @@ html.dark .hp-phone-frame {
 @media (max-width: 480px) {
     .hp-dep-tab {
         font-size: 0.6875rem;
-        padding: 0.4375rem 0.25rem;
+        padding: 0.4375rem 0.3rem;
     }
 }
 
@@ -2090,4 +2105,394 @@ html.dark .hp-wallet-connect-btn {
 
 html.dark .hp-wallet-connect-btn:hover:not(:disabled) {
     background-color: #e4e4e7;
+}
+
+/* ==========================================================================
+   Missing Prebuilt Utility Coverage (Zero Override Rules, DESIGN.md Compliant)
+   ========================================================================== */
+.break-words {
+    overflow-wrap: break-word;
+    word-break: break-word;
+}
+
+.gap-5 {
+    gap: 1.25rem;
+}
+
+.p-2\.5 {
+    padding: 0.625rem;
+}
+
+.pt-0\.5 {
+    padding-top: 0.125rem;
+}
+
+.pb-3 {
+    padding-bottom: 0.75rem;
+}
+
+.pb-4 {
+    padding-bottom: 1rem;
+}
+
+.py-8 {
+    padding-top: 2rem;
+    padding-bottom: 2rem;
+}
+
+.opacity-90 {
+    opacity: 0.9;
+}
+
+.max-w-sm {
+    max-width: 24rem;
+}
+
+.min-w-\[120px\] {
+    min-width: 120px;
+}
+
+.max-w-\[135px\] {
+    max-width: 135px;
+}
+
+.space-y-3\.5 > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 0.875rem;
+}
+
+@media (min-width: 640px) {
+    .sm\:p-6 {
+        padding: 1.5rem;
+    }
+
+    .sm\:max-w-\[220px\] {
+        max-width: 220px;
+    }
+}
+
+@media (min-width: 768px) {
+    .md\:max-w-\[300px\] {
+        max-width: 300px;
+    }
+
+    .md\:col-span-2 {
+        grid-column: span 2 / span 2;
+    }
+}
+
+@media (min-width: 1024px) {
+    .lg\:grid-cols-5 {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+}
+
+.hp-sign-shell {
+    max-width: 42rem;
+}
+
+/* Mobile Header Spacing Polish */
+@media (max-width: 639px) {
+    #telemetry-strip {
+        display: none;
+    }
+}
+
+/* ==========================================================================
+   Searchable Bank / Fintech Combobox (T+1 Payout Account)
+   ========================================================================== */
+.hp-bank-picker {
+    position: relative;
+}
+
+.hp-bank-search-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.hp-bank-search-icon {
+    position: absolute;
+    left: 0.65rem;
+    width: 0.875rem;
+    height: 0.875rem;
+    color: var(--hp-text-muted);
+    pointer-events: none;
+}
+
+.hp-bank-search-input {
+    width: 100%;
+    height: 2.25rem;
+    padding-left: 2rem;
+    padding-right: 2rem;
+    font-size: 0.75rem;
+}
+
+.hp-bank-clear-btn {
+    position: absolute;
+    right: 0.35rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 0.375rem;
+    color: var(--hp-text-muted);
+    background: transparent;
+    cursor: pointer;
+    font-size: 0.875rem;
+    line-height: 1;
+}
+
+.hp-bank-clear-btn:hover {
+    background-color: var(--hp-surface-subtle);
+    color: var(--hp-text);
+}
+
+.hp-bank-clear-btn.hidden {
+    display: none;
+}
+
+.hp-bank-dropdown {
+    position: absolute;
+    top: calc(100% + 0.25rem);
+    left: 0;
+    right: 0;
+    max-height: 14.5rem;
+    overflow-y: auto;
+    background-color: var(--hp-surface);
+    border: 1px solid var(--hp-border-strong);
+    border-radius: 0.5rem;
+    box-shadow: 0 14px 32px rgba(9, 9, 11, 0.2);
+    z-index: 45;
+    padding: 0.25rem;
+}
+
+.hp-bank-dropdown.hidden {
+    display: none;
+}
+
+.hp-bank-group-label {
+    padding: 0.35rem 0.5rem 0.2rem;
+    font-size: 0.625rem;
+    font-weight: 600;
+    color: var(--hp-text-muted);
+}
+
+.hp-bank-option {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    text-align: left;
+    padding: 0.45rem 0.6rem;
+    border-radius: 0.375rem;
+    font-size: 0.75rem;
+    color: var(--hp-text);
+    background: transparent;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.hp-bank-option:not(.hp-bank-option-active):hover,
+.hp-bank-option.hp-bank-option-focused:not(.hp-bank-option-active) {
+    background-color: var(--hp-surface-subtle);
+}
+
+.hp-bank-option.hp-bank-option-active,
+.hp-bank-option-active {
+    background-color: var(--hp-accent-soft);
+    color: var(--hp-accent);
+    font-weight: 600;
+}
+
+.hp-bank-option-code {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 0.625rem;
+    color: var(--hp-text-muted);
+    flex-shrink: 0;
+}
+
+.hp-bank-empty {
+    padding: 0.75rem 0.6rem;
+    text-align: center;
+    font-size: 0.75rem;
+    color: var(--hp-text-muted);
+}
+
+.hp-bank-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    margin-top: 0.5rem;
+}
+
+.hp-bank-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.55rem;
+    border-radius: 9999px;
+    border: 1px solid var(--hp-border);
+    background-color: var(--hp-surface);
+    color: var(--hp-text-secondary);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.hp-bank-chip:hover {
+    border-color: var(--hp-accent-border);
+    color: var(--hp-accent);
+}
+
+.hp-bank-chip-active {
+    background-color: var(--hp-accent-soft);
+    border-color: var(--hp-accent-border);
+    color: var(--hp-accent);
+}
+
+/* ==========================================================================
+   Deposit Quick-Amount Pills & Main Wallet Actions
+   ========================================================================== */
+.hp-quick-amt-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+}
+
+.hp-quick-amt-pill {
+    padding: 0.2rem 0.55rem;
+    border-radius: 9999px;
+    border: 1px solid var(--hp-border);
+    background-color: var(--hp-surface);
+    color: var(--hp-text-secondary);
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.hp-quick-amt-pill:hover {
+    border-color: var(--hp-accent-border);
+    color: var(--hp-accent);
+    background-color: var(--hp-accent-soft);
+}
+
+/* ==========================================================================
+   Hero Responsive Polish & Public Referencing Q&A Section
+   ========================================================================== */
+.hp-hero-highlights {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    font-size: 0.75rem;
+    color: var(--hp-text-muted);
+    padding-top: 0.25rem;
+}
+
+.hp-hero-highlight-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+}
+
+@media (max-width: 479px) {
+    .hp-hero-actions {
+        width: 100%;
+    }
+
+    .hp-hero-actions .hp-hero-cta {
+        flex: 1 1 100%;
+    }
+}
+
+.hp-landing-faq {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding-top: 0.5rem;
+}
+
+.hp-landing-faq-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+
+.hp-landing-faq-title {
+    font-size: clamp(1.25rem, 2.2vw, 1.5rem);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--hp-text);
+}
+
+.hp-landing-faq-sub {
+    font-size: 0.8125rem;
+    color: var(--hp-text-muted);
+    margin-top: 0.25rem;
+}
+
+.hp-faq-refs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.625rem;
+}
+
+.hp-faq-ref-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25rem 0.6rem;
+    border-radius: 0.375rem;
+    border: 1px solid var(--hp-border);
+    background-color: var(--hp-surface-subtle);
+    color: var(--hp-link-primary);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+    transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.hp-faq-ref-chip:hover {
+    border-color: var(--hp-accent-border);
+    background-color: var(--hp-accent-soft);
+}
+
+.hp-faq-item.hp-faq-highlight {
+    background-color: var(--hp-accent-soft);
+    margin-left: -1.25rem;
+    margin-right: -1.25rem;
+    padding-left: 1.25rem;
+    padding-right: 1.25rem;
+    border-radius: 0.5rem;
+    transition: background-color 280ms ease;
+}
+
+.faq-cat-btn {
+    white-space: nowrap;
+}
+
+/* Atomic Theme Switch Guard (prevents staggered white-on-white frame flash) */
+html.hp-theme-switching *,
+html.hp-theme-switching *::before,
+html.hp-theme-switching *::after,
+html.hp-theme-switching .btn-snap,
+html.hp-theme-switching .hp-wa-pill,
+html.hp-theme-switching .hp-dep-tab,
+html.hp-theme-switching .hp-bank-option,
+html.hp-theme-switching .hp-bank-chip,
+html.hp-theme-switching .hp-quick-amt-pill,
+html.hp-theme-switching .hp-faq-ref-chip,
+html.hp-theme-switching .hp-phone-frame,
+html.hp-theme-switching .hp-faq-item,
+html.hp-theme-switching .hp-link-subtle,
+html.hp-theme-switching .hp-tx-link {
+    transition-duration: 0ms;
 }

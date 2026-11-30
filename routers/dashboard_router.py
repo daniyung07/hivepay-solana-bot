@@ -85,6 +85,10 @@ class DashboardDepositPaystackRequest(BaseModel):
     amount_sol: float
 
 
+class DashboardDepositPaystackVerifyRequest(BaseModel):
+    reference: str
+
+
 class DashboardDepositTransferRequest(BaseModel):
     amount_sol: float
     sender_pubkey: Optional[str] = None
@@ -242,6 +246,7 @@ def api_dashboard_deposit_info(request: Request):
 
     settings = solana_db.get_merchant_settings(mid, include_secrets=False)
     rate = float(settings.get("sol_naira_rate") or getattr(_cfg, "SOL_NAIRA_RATE", 93500.0))
+    platform_rate = float(command_router.get_platform_sol_naira_rate())
     settlement_ledger = solana_db.get_merchant_settlement_ledger(mid, merchant["phone"], limit=25)
 
     return {
@@ -256,6 +261,7 @@ def api_dashboard_deposit_info(request: Request):
         "solana_cluster": cluster,
         "is_devnet": cluster != "mainnet-beta",
         "sol_naira_rate": rate,
+        "platform_sol_naira_rate": platform_rate,
         "paystack_enabled": bool(settings.get("enable_paystack_sales", True)),
         "can_withdraw_directly": can_withdraw_directly,
         "settlement_ledger": settlement_ledger,
@@ -311,7 +317,7 @@ def api_dashboard_deposit_faucet(req: DashboardDepositFaucetRequest, request: Re
 @router.post("/api/dashboard/deposit/paystack")
 def api_dashboard_deposit_paystack(req: DashboardDepositPaystackRequest, request: Request):
     """Initialize a central Paystack checkout (OPay / Bank Transfer / Card) for instant SOL top-up."""
-    import config as _cfg
+    from routers.auth_router import _get_request_origin
 
     ctx = get_authenticated_context(request)
     merchant = ctx["merchant"]
@@ -336,6 +342,8 @@ def api_dashboard_deposit_paystack(req: DashboardDepositPaystackRequest, request
     amount_naira = round(amt * rate, 2)
     ref = f"DEP-{mid}-{uuid.uuid4().hex[:8].upper()}"
     bot_handle = solana_db._wallet_table_handle(merchant["phone"])
+    origin = _get_request_origin(request)
+    callback_url = f"{origin}/dashboard/transfers?deposit_ref={ref}"
 
     try:
         # Wallet SOL top-ups (DEP-*) always use platform Paystack + platform treasury,
@@ -344,6 +352,7 @@ def api_dashboard_deposit_paystack(req: DashboardDepositPaystackRequest, request
             email=merchant["email"],
             amount_naira=amount_naira,
             reference=ref,
+            callback_url=callback_url,
             metadata={"merchant_id": mid, "wallet": wallet_addr, "amount_sol": amt, "flow": "dashboard_deposit"},
             secret_key=None,
         )
@@ -360,10 +369,171 @@ def api_dashboard_deposit_paystack(req: DashboardDepositPaystackRequest, request
             "reference": ref,
             "amount_sol": amt,
             "amount_naira": amount_naira,
+            "platform_sol_naira_rate": rate,
             "checkout_url": init_res["authorization_url"],
+            "callback_url": callback_url,
+            "demo_mode": bool(init_res.get("demo_mode")),
         }
     except (paystack_engine.PaystackError, solana_db.SolanaDBError) as err:
         raise HTTPException(status_code=400, detail=str(err))
+
+
+@router.post("/api/dashboard/deposit/paystack/verify")
+def api_dashboard_verify_paystack_deposit(req: DashboardDepositPaystackVerifyRequest, request: Request):
+    """Verify a Paystack wallet deposit (DEP-*) in-portal and trigger Master Treasury SOL delivery."""
+    ctx = get_authenticated_context(request)
+    merchant = ctx["merchant"]
+    mid = int(merchant["id"])
+    clean_ref = (req.reference or "").strip().upper()
+    if not clean_ref or not clean_ref.startswith("DEP-"):
+        raise HTTPException(status_code=400, detail="Enter a valid Paystack wallet deposit reference (DEP-...).")
+
+    order = solana_db.get_order_by_reference(clean_ref)
+    if not order:
+        raise HTTPException(status_code=404, detail=f"Deposit order {clean_ref} was not found.")
+
+    bot_handle = solana_db._wallet_table_handle(merchant["phone"])
+    owns_order = (
+        (order.get("merchant_id") is not None and int(order["merchant_id"]) == mid)
+        or solana_db._normalize_handle(order.get("buyer_handle") or "") == solana_db._normalize_handle(bot_handle)
+    )
+    if not owns_order:
+        raise HTTPException(status_code=403, detail="This deposit reference belongs to another account.")
+
+    wallet_addr = (merchant.get("wallet") or "").strip()
+    if order.get("status") == "COMPLETED":
+        tx_sig = order.get("solana_tx_sig") or ""
+        bal = None
+        if wallet_addr and solana_engine.is_valid_pubkey(wallet_addr):
+            try:
+                bal = round(float(solana_engine.get_balance(wallet_addr)), 6)
+            except Exception:
+                bal = None
+        return {
+            "success": True,
+            "verified": True,
+            "fulfilled": True,
+            "already_completed": True,
+            "reference": clean_ref,
+            "amount_sol": float(order["amount_sol"]),
+            "amount_naira": float(order["amount_naira"]),
+            "signature": tx_sig,
+            "explorer_url": solana_engine.build_tx_explorer_url(tx_sig) if tx_sig else "",
+            "wallet_balance_sol": bal,
+            "message": f"Deposit {clean_ref} is already completed and credited.",
+        }
+
+    expected_naira = float(order["amount_naira"])
+    amt_sol = float(order["amount_sol"])
+    try:
+        verify_res = paystack_engine.verify_payment(
+            clean_ref,
+            expected_naira=expected_naira,
+            secret_key=None,
+        )
+    except paystack_engine.PaystackError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+    if not verify_res.get("verified"):
+        return {
+            "success": True,
+            "verified": False,
+            "fulfilled": False,
+            "reference": clean_ref,
+            "status": verify_res.get("status", "pending"),
+            "message": verify_res.get("message") or "Payment is not yet confirmed on Paystack. Complete checkout first, then click Verify again.",
+        }
+
+    platform_min_naira = round(amt_sol * float(command_router.get_platform_sol_naira_rate()) * 0.95, 2)
+    if expected_naira < platform_min_naira:
+        raise HTTPException(status_code=400, detail="Order amount is below the platform SOL rate floor.")
+
+    buyer_user = solana_db.get_user(order["buyer_handle"])
+    recipient_pubkey = (buyer_user or {}).get("pubkey") or wallet_addr
+    if not recipient_pubkey or not solana_engine.is_valid_pubkey(recipient_pubkey):
+        raise HTTPException(status_code=400, detail="Bind a valid Solana wallet address before crediting SOL.")
+
+    if not solana_db.claim_order_for_fulfillment(clean_ref):
+        refreshed = solana_db.get_order_by_reference(clean_ref) or order
+        if refreshed.get("status") == "COMPLETED":
+            tx_sig = refreshed.get("solana_tx_sig") or ""
+            return {
+                "success": True,
+                "verified": True,
+                "fulfilled": True,
+                "already_completed": True,
+                "reference": clean_ref,
+                "amount_sol": amt_sol,
+                "amount_naira": expected_naira,
+                "signature": tx_sig,
+                "explorer_url": solana_engine.build_tx_explorer_url(tx_sig) if tx_sig else "",
+                "message": f"Deposit {clean_ref} was completed.",
+            }
+        return {
+            "success": True,
+            "verified": True,
+            "fulfilled": False,
+            "reason": "already_processing",
+            "reference": clean_ref,
+            "message": "Your payment is confirmed and SOL delivery is already in progress. Refresh in a few seconds.",
+        }
+
+    try:
+        fulfill_kp, kp_err = command_router.resolve_order_fulfillment_keypair(order)
+        if fulfill_kp is None:
+            solana_db.release_order_claim(clean_ref)
+            return {
+                "success": True,
+                "verified": True,
+                "fulfilled": False,
+                "reason": kp_err or "treasury_unavailable",
+                "reference": clean_ref,
+                "message": "Your Naira payment is confirmed, but the platform treasury signer is currently unavailable. Support has your reference.",
+            }
+        treasury_pubkey = str(fulfill_kp.pubkey())
+        treasury_bal = float(solana_engine.get_balance(treasury_pubkey))
+        if treasury_bal < amt_sol:
+            solana_db.release_order_claim(clean_ref)
+            return {
+                "success": True,
+                "verified": True,
+                "fulfilled": False,
+                "reason": "treasury_underfunded",
+                "reference": clean_ref,
+                "amount_sol": amt_sol,
+                "amount_naira": expected_naira,
+                "message": f"Paystack payment of ₦{expected_naira:,.0f} is confirmed, but the platform treasury wallet needs a refill before sending {amt_sol:g} SOL. Keep reference {clean_ref} and retry shortly.",
+            }
+        tx_res = solana_engine.send_sol(
+            sender_keypair=fulfill_kp,
+            recipient_pubkey_str=recipient_pubkey,
+            amount_sol=amt_sol,
+        )
+        solana_db.mark_order_completed(clean_ref, tx_res["signature"])
+        new_bal = None
+        try:
+            new_bal = round(float(solana_engine.get_balance(recipient_pubkey)), 6)
+        except Exception:
+            new_bal = None
+        return {
+            "success": True,
+            "verified": True,
+            "fulfilled": True,
+            "already_completed": False,
+            "reference": clean_ref,
+            "amount_sol": amt_sol,
+            "amount_naira": expected_naira,
+            "signature": tx_res["signature"],
+            "explorer_url": tx_res.get("explorer_url") or solana_engine.build_tx_explorer_url(tx_res["signature"]),
+            "wallet_balance_sol": new_bal,
+            "message": f"Credited {amt_sol:g} SOL to your Solabort wallet.",
+        }
+    except solana_engine.SolanaEngineError as err:
+        solana_db.release_order_claim(clean_ref)
+        raise HTTPException(status_code=400, detail=f"Payment confirmed, but Solana transfer failed: {err}")
+    except Exception as err:
+        solana_db.release_order_claim(clean_ref)
+        raise HTTPException(status_code=500, detail=f"Unexpected error delivering SOL: {err}")
 
 
 @router.post("/api/dashboard/deposit/pollar")
@@ -537,7 +707,7 @@ def api_dashboard_withdraw(req: DashboardWithdrawRequest, request: Request):
     if (merchant.get("wallet_type") or "") != "custodial":
         raise HTTPException(
             status_code=400,
-            detail="Your account is in Non-Custodial mode — we do not hold your private key. Transfer directly from your Phantom/Solflare wallet app.",
+            detail="Your account is in Non-Custodial mode, so Solabort does not hold your private key. Transfer directly from your Phantom or Solflare wallet app.",
         )
 
     bot_handle = solana_db._wallet_table_handle(merchant["phone"])
@@ -545,7 +715,7 @@ def api_dashboard_withdraw(req: DashboardWithdrawRequest, request: Request):
     if not cust_user or cust_user.get("keypair") is None:
         raise HTTPException(
             status_code=400,
-            detail="Your account is in Non-Custodial mode — we do not hold your private key. Transfer directly from your Phantom/Solflare wallet app.",
+            detail="Your account is in Non-Custodial mode, so Solabort does not hold your private key. Transfer directly from your Phantom or Solflare wallet app.",
         )
 
     dest = (req.destination_wallet or "").strip()
@@ -630,7 +800,7 @@ def api_dashboard_update_settings(req: DashboardSettingsRequest, request: Reques
                 if not vres.get("valid"):
                     raise HTTPException(
                         status_code=400,
-                        detail=vres.get("message") or "Invalid Paystack Secret Key — verification failed.",
+                        detail=vres.get("message") or "Invalid Paystack Secret Key: verification failed.",
                     )
         has_existing_key = bool(ctx["settings"].get("has_custom_paystack_key")) and not bool(req.clear_paystack_key)
         if not (has_new_key or has_existing_key):
@@ -933,7 +1103,7 @@ def api_dashboard_playground(req: PlaygroundCommandRequest, request: Request):
 
     solana_db.mark_merchant_playground_tested(mid)
     if reply_text and ("/pay/" in reply_text or "/sign/" in reply_text):
-        reply_text += "\n\n_(Sandbox simulation link only — use Deposit & Withdraw or WhatsApp for live links.)_"
+        reply_text += "\n\n_(Sandbox simulation link only. Use Deposit & Withdraw or WhatsApp for live links.)_"
     return {
         "success": True,
         "sender_handle": sender_handle,

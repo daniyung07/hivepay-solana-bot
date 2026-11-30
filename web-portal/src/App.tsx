@@ -5,7 +5,7 @@ import {
   toBaseUnitsString,
   type PollarUiContextValue,
 } from './lib/pollar';
-import { DEFAULT_DEVNET_USDC_MINT } from './lib/env';
+import { DEFAULT_DEVNET_USDC_MINT, getPortalConfig } from './lib/env';
 import { ConnectPage } from './pages/ConnectPage';
 import { PayPage } from './pages/PayPage';
 
@@ -26,20 +26,22 @@ function SolabortMark() {
 }
 
 function PortalLayout({ children }: { children: React.ReactNode }) {
+  const { cluster } = getPortalConfig();
+  const clusterLabel = cluster === 'mainnet-beta' ? 'Mainnet' : 'Devnet';
   return (
-    <div className="min-h-screen bg-gradient-to-b from-slate-950 via-slate-950 to-slate-900">
-      <header className="border-b border-slate-800/80 bg-slate-950/80 backdrop-blur">
+    <div className="min-h-screen bg-zinc-950 text-zinc-50">
+      <header className="border-b border-zinc-800/80 bg-zinc-950/90 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-4">
           <Link to="/connect" className="flex items-center gap-2.5 text-white">
             <SolabortMark />
             <div>
               <span className="text-base font-bold tracking-tight">Solabort Portal</span>
-              <span className="ml-2 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-emerald-300">
-                Devnet
+              <span className="ml-2 rounded bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
+                {clusterLabel}
               </span>
             </div>
           </Link>
-          <nav className="flex items-center gap-4 text-xs font-medium text-slate-400">
+          <nav className="flex items-center gap-4 text-xs font-medium text-zinc-400">
             <a href="/" className="hover:text-white">
               Dashboard
             </a>

@@ -146,7 +146,7 @@ function applyTierUi(data) {
             }
             planBadge.className = 'mono hp-badge hp-badge-accent text-[11px]';
         } else {
-            planBadge.innerText = 'Free Tier (Student & P2P)';
+            planBadge.innerText = 'Free Tier (Personal & P2P)';
             planBadge.className = 'mono hp-badge text-[11px]';
         }
     }
@@ -324,8 +324,12 @@ window.addEventListener('popstate', () => {
 
 function applyTheme(theme) {
     const isLight = theme === 'light';
-    document.documentElement.classList.toggle('light', isLight);
-    document.documentElement.classList.toggle('dark', !isLight);
+    const root = document.documentElement;
+    root.classList.add('hp-theme-switching');
+    root.classList.toggle('light', isLight);
+    root.classList.toggle('dark', !isLight);
+    void root.offsetWidth;
+    root.classList.remove('hp-theme-switching');
     try {
         localStorage.setItem('hivepay_theme', isLight ? 'light' : 'dark');
     } catch (e) {}
@@ -589,32 +593,32 @@ function getPreviewScenarios() {
     return {
         buy: {
             command: 'Buy 0.1 SOL',
-            title: 'Order Created',
-            body: `Pay 0.1 SOL at ${origin}/pay/ord_sb8421 for instant confirmation.`,
-            meta: `Solana TX · ${clusterLabel} · 5xKp...9mQz`,
+            title: 'Paystack Checkout Ready',
+            body: 'Pay ₦9,350 via Paystack (OPay, Bank Transfer, or Card) to receive 0.1 SOL straight into your wallet.',
+            meta: `Ref: sol_buy_8421 · Instant Verify · ${clusterLabel}`,
         },
         balance: {
             command: 'Check my balance',
-            title: 'Merchant Treasury',
-            body: 'Option 1 Easy Wallet: 1.8500 SOL, 42.50 USDC, Bank T+1 NGN 148,000.',
+            title: 'Solabort Wallet Summary',
+            body: 'Option 1 Easy Wallet: 1.8500 SOL · 42.50 USDC · T+1 Bank Payouts: ₦148,000.',
             meta: `${clusterLabel} · Live Sync`,
         },
         send: {
             command: 'Send 0.05 SOL to @ada',
-            title: 'Phantom Sign Link',
-            body: `Approve 0.05 SOL transfer at ${origin}/sign/tx_49c1a2.`,
-            meta: 'Approved in Phantom · TX 3vRt...7wLn',
+            title: 'Transfer Ready',
+            body: `Sent 0.05 SOL instantly in Easy Wallet, or tap ${origin}/sign/tx_49c1a2 in Pro Wallet mode.`,
+            meta: `Solana TX · ${clusterLabel} · 3vRt...7wLn`,
         },
         faucet: {
             command: 'Give me test SOL',
             title: 'Devnet Faucet Drip',
-            body: 'Added 0.5000 test SOL to your Easy Wallet on Devnet.',
+            body: 'Added 0.5000 test SOL to your wallet on Devnet for safe command testing.',
             meta: `${clusterLabel} · Balance 2.3500 SOL`,
         },
         help: {
             command: 'What can you do?',
             title: 'Solabort Chat Guide',
-            body: 'Just say "Buy 0.1 SOL", "Check my balance", "Send 0.05 SOL", or "Test SOL".',
+            body: 'Buy SOL with Naira via Paystack, send SOL or USDC in chat, check balance/stock, fund from Phantom, or create bounties.',
             meta: `WhatsApp Bot · ${clusterLabel}`,
         },
     };
@@ -699,14 +703,27 @@ function initWhatsAppShowcasePreview() {
 }
 
 document.addEventListener('click', (e) => {
-    if (!notifPopoverOpen) return;
-    const wrap = document.getElementById('notif-bell-wrap');
-    if (wrap && !wrap.contains(e.target)) {
-        closeNotifPopover();
+    if (notifPopoverOpen) {
+        const wrap = document.getElementById('notif-bell-wrap');
+        if (wrap && !wrap.contains(e.target)) {
+            closeNotifPopover();
+        }
+    }
+    const bankPicker = document.getElementById('payout-bank-picker');
+    if (bankPicker && !bankPicker.contains(e.target)) {
+        closeBankDropdown();
     }
 });
 
 document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        const bankList = document.getElementById('payout-bank-listbox');
+        if (bankList && !bankList.classList.contains('hidden')) {
+            e.preventDefault();
+            closeBankDropdown();
+            return;
+        }
+    }
     const notifOnboardModal = document.getElementById('notif-onboard-modal');
     if (e.key === 'Escape' && notifOnboardModal && !notifOnboardModal.classList.contains('hidden')) {
         e.preventDefault();
@@ -2018,9 +2035,6 @@ function applyStreamSnapshot(snap, isInitialEvent = false) {
             currentDash.incoming_messages = snap.activity.incoming_messages;
         }
         renderActivity(snap.activity, currentDash.settlement_ledger || {});
-        if (typeof renderTransfersHistory === 'function') {
-            renderTransfersHistory(snap.activity, currentDash.settlement_ledger || {});
-        }
     }
 
     const incomingNow = getIncomingMessagesList();
@@ -2143,6 +2157,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     initWaPairingTabAutoDetect();
     const authedOnBoot = (await Promise.all([loadRuntimeInfo(), refreshDashboard()]))[1];
     await handleLicenseRedirectOnBoot();
+    await handlePaystackDepositRedirectOnBoot(authedOnBoot);
     if (authedOnBoot && pendingNotifOnboardPrompt) {
         pendingNotifOnboardPrompt = false;
         maybeOpenNotifOnboardModal();
@@ -2268,6 +2283,277 @@ function showLoggedOut(bannerMsg = '', optsOrIsError = false) {
    Paystack & OPay Routing Mode + NUBAN Bank Resolver
    ========================================================================== */
 
+const DEFAULT_POPULAR_BANKS = [
+    { name: 'OPay', code: '999992', popular: true, aliases: 'opay digital services paycom wallet' },
+    { name: 'PalmPay', code: '999991', popular: true, aliases: 'palmpay palm pay wallet' },
+    { name: 'Kuda Bank', code: '50211', popular: true, aliases: 'kuda mfb microfinance' },
+    { name: 'Moniepoint MFB', code: '50515', popular: true, aliases: 'moniepoint monie point teamapt mfb' },
+    { name: 'GTBank (Guaranty Trust)', code: '058', popular: true, aliases: 'gtb gtbank guaranty trust bank' },
+    { name: 'Access Bank', code: '044', popular: true, aliases: 'access diamond bank' },
+    { name: 'Zenith Bank', code: '057', popular: true, aliases: 'zenith' },
+    { name: 'First Bank of Nigeria', code: '011', popular: true, aliases: 'fbn firstbank first bank' },
+    { name: 'United Bank for Africa (UBA)', code: '033', popular: true, aliases: 'uba united bank for africa' },
+];
+
+let bankDropdownFiltered = [];
+let bankDropdownFocusIdx = -1;
+
+function getBankCatalog() {
+    if (Array.isArray(paystackBanksList) && paystackBanksList.length) {
+        return paystackBanksList;
+    }
+    const sel = document.getElementById('opt-payout-bank');
+    if (sel && sel.options && sel.options.length > 1) {
+        const list = [];
+        const seen = new Set();
+        Array.from(sel.options).forEach(opt => {
+            const name = (opt.value || '').trim();
+            if (!name || seen.has(name.toLowerCase())) return;
+            seen.add(name.toLowerCase());
+            const code = (opt.getAttribute('data-code') || '').trim();
+            const def = DEFAULT_POPULAR_BANKS.find(d => d.code === code || d.name.toLowerCase() === name.toLowerCase());
+            list.push({
+                name,
+                code: code || (def ? def.code : ''),
+                popular: Boolean(def && def.popular),
+                aliases: def ? def.aliases : '',
+            });
+        });
+        if (list.length) return list;
+    }
+    return DEFAULT_POPULAR_BANKS.slice();
+}
+
+function filterBankCatalog(rawQuery) {
+    const q = String(rawQuery || '').trim().toLowerCase();
+    const catalog = getBankCatalog();
+    if (!q) return catalog;
+    const exact = [];
+    const prefix = [];
+    const partial = [];
+    catalog.forEach(b => {
+        const name = String(b.name || '').trim();
+        const lowName = name.toLowerCase();
+        const code = String(b.code || '').trim().toLowerCase();
+        const aliases = String(b.aliases || '').toLowerCase();
+        if (lowName === q || code === q) {
+            exact.push(b);
+        } else if (lowName.startsWith(q) || aliases.split(/\s+/).some(tok => tok.startsWith(q))) {
+            prefix.push(b);
+        } else if (lowName.includes(q) || aliases.includes(q) || code.includes(q)) {
+            partial.push(b);
+        }
+    });
+    return [...exact, ...prefix, ...partial];
+}
+
+function syncBankPickerUi(selectedName = null) {
+    const sel = document.getElementById('opt-payout-bank');
+    const searchEl = document.getElementById('payout-bank-search');
+    const clearBtn = document.getElementById('btn-clear-bank-search');
+    const activeVal = (selectedName !== null ? String(selectedName || '') : (sel ? sel.value : '')).trim();
+
+    if (searchEl && document.activeElement !== searchEl) {
+        searchEl.value = activeVal;
+    }
+    if (clearBtn) {
+        const hasText = Boolean((searchEl ? searchEl.value : activeVal).trim());
+        clearBtn.classList.toggle('hidden', !hasText);
+    }
+    document.querySelectorAll('#payout-bank-quick-chips [data-bank-chip]').forEach(chip => {
+        const chipBank = (chip.getAttribute('data-bank-chip') || '').trim().toLowerCase();
+        const isActive = Boolean(activeVal) && (
+            chipBank === activeVal.toLowerCase()
+            || activeVal.toLowerCase().includes(chipBank.split(' ')[0])
+        );
+        chip.classList.toggle('hp-bank-chip-active', isActive);
+    });
+}
+
+function renderBankDropdownList(rawQuery = '') {
+    const box = document.getElementById('payout-bank-listbox');
+    const sel = document.getElementById('opt-payout-bank');
+    if (!box) return;
+    const activeVal = (sel ? sel.value : '').trim().toLowerCase();
+    const q = String(rawQuery || '').trim();
+    const matches = filterBankCatalog(q);
+    bankDropdownFiltered = matches.slice(0, 80);
+
+    if (!bankDropdownFiltered.length) {
+        bankDropdownFocusIdx = -1;
+        box.innerHTML = `<div class="hp-bank-empty">No bank matching "${escapeHtml(q)}". Try OPay, PalmPay, Kuda, GTBank, or bank code.</div>`;
+        return;
+    }
+
+    if (bankDropdownFocusIdx >= bankDropdownFiltered.length) {
+        bankDropdownFocusIdx = 0;
+    }
+
+    const parts = [];
+    let renderedPopularHeader = false;
+    let renderedAllHeader = false;
+    bankDropdownFiltered.forEach((b, idx) => {
+        if (!q) {
+            if (b.popular && !renderedPopularHeader) {
+                renderedPopularHeader = true;
+                parts.push('<div class="hp-bank-group-label">Popular Fintechs &amp; Banks</div>');
+            } else if (!b.popular && !renderedAllHeader) {
+                renderedAllHeader = true;
+                parts.push('<div class="hp-bank-group-label">All Nigerian Banks</div>');
+            }
+        }
+        const isSelected = activeVal && String(b.name || '').trim().toLowerCase() === activeVal;
+        const isFocused = idx === bankDropdownFocusIdx;
+        const cls = [
+            'hp-bank-option',
+            isSelected ? 'hp-bank-option-active' : '',
+            isFocused ? 'hp-bank-option-focused' : '',
+        ].filter(Boolean).join(' ');
+        parts.push(
+            `<button type="button" role="option" aria-selected="${isSelected ? 'true' : 'false'}" `
+            + `data-bank-idx="${idx}" class="${cls}" `
+            + `onmousedown="event.preventDefault(); selectBankFromPicker('${escapeHtml(b.name)}', '${escapeHtml(b.code || '')}')">`
+            + `<span class="truncate">${escapeHtml(b.name)}</span>`
+            + `<span class="hp-bank-option-code">${escapeHtml(b.code || '')}</span>`
+            + `</button>`
+        );
+    });
+    box.innerHTML = parts.join('');
+}
+
+function openBankDropdown(showAllIfSelected = false) {
+    const box = document.getElementById('payout-bank-listbox');
+    const searchEl = document.getElementById('payout-bank-search');
+    const sel = document.getElementById('opt-payout-bank');
+    if (!box || !searchEl) return;
+    const currentSel = (sel ? sel.value : '').trim();
+    const q = (showAllIfSelected && currentSel && searchEl.value.trim().toLowerCase() === currentSel.toLowerCase())
+        ? ''
+        : searchEl.value;
+    bankDropdownFocusIdx = -1;
+    renderBankDropdownList(q);
+    box.classList.remove('hidden');
+    searchEl.setAttribute('aria-expanded', 'true');
+}
+
+function closeBankDropdown() {
+    const box = document.getElementById('payout-bank-listbox');
+    const searchEl = document.getElementById('payout-bank-search');
+    if (box) box.classList.add('hidden');
+    if (searchEl) searchEl.setAttribute('aria-expanded', 'false');
+    bankDropdownFocusIdx = -1;
+    syncBankPickerUi();
+}
+
+function onBankSearchInput() {
+    const searchEl = document.getElementById('payout-bank-search');
+    const clearBtn = document.getElementById('btn-clear-bank-search');
+    const sel = document.getElementById('opt-payout-bank');
+    if (!searchEl) return;
+    const q = searchEl.value;
+    if (clearBtn) clearBtn.classList.toggle('hidden', !q.trim());
+    if (!q.trim() && sel && sel.value) {
+        sel.value = '';
+        syncBankPickerUi('');
+        if (typeof markDirty === 'function') markDirty('paystack');
+        onPayoutBankOrAcctInput(false);
+    }
+    bankDropdownFocusIdx = 0;
+    renderBankDropdownList(q);
+    const box = document.getElementById('payout-bank-listbox');
+    if (box) box.classList.remove('hidden');
+    searchEl.setAttribute('aria-expanded', 'true');
+}
+
+function onBankSearchKeydown(event) {
+    const box = document.getElementById('payout-bank-listbox');
+    if (!event) return;
+    if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        if (box && box.classList.contains('hidden')) {
+            openBankDropdown(false);
+        }
+        if (bankDropdownFiltered.length) {
+            bankDropdownFocusIdx = (bankDropdownFocusIdx + 1) % bankDropdownFiltered.length;
+            renderBankDropdownList(document.getElementById('payout-bank-search')?.value || '');
+            const focusedEl = box && box.querySelector(`[data-bank-idx="${bankDropdownFocusIdx}"]`);
+            if (focusedEl && focusedEl.scrollIntoView) focusedEl.scrollIntoView({ block: 'nearest' });
+        }
+    } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (bankDropdownFiltered.length) {
+            bankDropdownFocusIdx = bankDropdownFocusIdx <= 0
+                ? bankDropdownFiltered.length - 1
+                : bankDropdownFocusIdx - 1;
+            renderBankDropdownList(document.getElementById('payout-bank-search')?.value || '');
+            const focusedEl = box && box.querySelector(`[data-bank-idx="${bankDropdownFocusIdx}"]`);
+            if (focusedEl && focusedEl.scrollIntoView) focusedEl.scrollIntoView({ block: 'nearest' });
+        }
+    } else if (event.key === 'Enter') {
+        if (box && !box.classList.contains('hidden') && bankDropdownFiltered.length) {
+            event.preventDefault();
+            const pick = bankDropdownFiltered[Math.max(0, bankDropdownFocusIdx)] || bankDropdownFiltered[0];
+            if (pick) selectBankFromPicker(pick.name, pick.code || '');
+        }
+    } else if (event.key === 'Escape') {
+        event.preventDefault();
+        closeBankDropdown();
+    }
+}
+
+function selectBankFromPicker(bankName, bankCode = '') {
+    const cleanName = String(bankName || '').trim();
+    const sel = document.getElementById('opt-payout-bank');
+    const searchEl = document.getElementById('payout-bank-search');
+    if (sel) {
+        let existing = Array.from(sel.options).find(o => o.value.toLowerCase() === cleanName.toLowerCase());
+        if (!existing && cleanName) {
+            const opt = document.createElement('option');
+            opt.value = cleanName;
+            opt.textContent = cleanName;
+            if (bankCode) opt.setAttribute('data-code', bankCode);
+            sel.appendChild(opt);
+            existing = opt;
+        } else if (existing && bankCode && !existing.getAttribute('data-code')) {
+            existing.setAttribute('data-code', bankCode);
+        }
+        sel.value = existing ? existing.value : '';
+    }
+    if (searchEl) searchEl.value = cleanName;
+    closeBankDropdown();
+    syncBankPickerUi(cleanName);
+    if (typeof markDirty === 'function') markDirty('paystack');
+    onPayoutBankOrAcctInput(true);
+}
+
+function pickBankByName(bankName) {
+    const target = String(bankName || '').trim().toLowerCase();
+    const match = getBankCatalog().find(b =>
+        String(b.name || '').trim().toLowerCase() === target
+        || String(b.name || '').trim().toLowerCase().includes(target)
+        || String(b.aliases || '').toLowerCase().includes(target)
+    );
+    if (match) {
+        selectBankFromPicker(match.name, match.code || '');
+    } else {
+        selectBankFromPicker(bankName, '');
+    }
+}
+
+function clearBankSelection() {
+    const sel = document.getElementById('opt-payout-bank');
+    const searchEl = document.getElementById('payout-bank-search');
+    if (sel) sel.value = '';
+    if (searchEl) {
+        searchEl.value = '';
+        searchEl.focus();
+    }
+    syncBankPickerUi('');
+    openBankDropdown(false);
+    if (typeof markDirty === 'function') markDirty('paystack');
+    onPayoutBankOrAcctInput(false);
+}
+
 async function loadPaystackBanks() {
     if (!hasMerchantAccess(currentDash)) return;
     const sel = document.getElementById('opt-payout-bank');
@@ -2302,6 +2588,7 @@ function populateBankDropdown(banks, preserveValue = '') {
     }
     sel.innerHTML = opts.join('');
     if (saved) sel.value = saved;
+    syncBankPickerUi(sel.value);
 }
 
 function setSelectedBankValue(bankName) {
@@ -2310,6 +2597,7 @@ function setSelectedBankValue(bankName) {
     const clean = (bankName || '').trim();
     if (!clean) {
         sel.value = '';
+        syncBankPickerUi('');
         return;
     }
     const existing = Array.from(sel.options).find(o => o.value.toLowerCase() === clean.toLowerCase());
@@ -2322,13 +2610,19 @@ function setSelectedBankValue(bankName) {
         sel.appendChild(opt);
         sel.value = clean;
     }
+    syncBankPickerUi(sel.value);
 }
 
 function getSelectedBankCode() {
     const sel = document.getElementById('opt-payout-bank');
     if (!sel || sel.selectedIndex < 0) return '';
     const opt = sel.options[sel.selectedIndex];
-    return (opt && opt.getAttribute('data-code')) || '';
+    const attrCode = (opt && opt.getAttribute('data-code')) || '';
+    if (attrCode) return attrCode;
+    const valLow = (sel.value || '').trim().toLowerCase();
+    if (!valLow) return '';
+    const found = getBankCatalog().find(b => String(b.name || '').trim().toLowerCase() === valLow);
+    return found ? String(found.code || '') : '';
 }
 
 function normalizeNubanDigits(raw) {
@@ -3159,8 +3453,6 @@ function applyEngineCardsUi(_engine) {
 
 function selectRegEngine(_engine) {
     selectedRegEngine = 'baileys';
-    const btnB = document.getElementById('reg-engine-baileys');
-    if (btnB) btnB.classList.add('hp-engine-card-active');
 }
 
 function detectMobileWaTabDefault() {
@@ -3708,8 +4000,7 @@ async function handleRegister() {
     const btn = document.getElementById('btn-register');
     return withButtonBusy(btn, async () => {
         const name = (document.getElementById('reg-name') ? document.getElementById('reg-name').value : '').trim();
-        const emailEl = document.getElementById('reg-email');
-        const email = emailEl ? emailEl.value.trim() : '';
+        const email = '';
         const phone = getComposedRegPhone();
         const password = document.getElementById('reg-password') ? document.getElementById('reg-password').value : '';
         const confirmPassword = document.getElementById('reg-password-confirm') ? document.getElementById('reg-password-confirm').value : password;
@@ -4932,8 +5223,9 @@ function setFaqCategory(cat, btnEl) {
     document.querySelectorAll('.faq-cat-btn').forEach(b => {
         b.className = 'faq-cat-btn btn-snap hp-btn-secondary h-8 px-2.5 text-[11px]';
     });
-    if (btnEl) {
-        btnEl.className = 'faq-cat-btn btn-snap hp-btn-primary h-8 px-2.5 text-[11px]';
+    const targetBtn = btnEl || document.querySelector(`.faq-cat-btn[data-faq-filter="${activeFaqCategory}"]`);
+    if (targetBtn) {
+        targetBtn.className = 'faq-cat-btn btn-snap hp-btn-primary h-8 px-2.5 text-[11px]';
     }
     filterFaqItems();
 }
@@ -4955,13 +5247,66 @@ function filterFaqItems() {
     if (emptyEl) emptyEl.classList.toggle('hidden', visibleCount > 0);
 }
 
+function openFaqTopic(cat = 'all', itemId = '') {
+    navigatePage('faq');
+    const qEl = document.getElementById('faq-search');
+    if (qEl) qEl.value = '';
+    const safeCat = cat || 'all';
+    setFaqCategory(safeCat, null);
+    if (itemId) {
+        const target = document.getElementById(itemId);
+        if (target) {
+            document.querySelectorAll('#faq-list .hp-faq-item').forEach(el => {
+                el.classList.remove('hp-faq-highlight');
+            });
+            target.open = true;
+            target.classList.add('hp-faq-highlight');
+            setTimeout(() => {
+                try { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+            }, 60);
+            setTimeout(() => target.classList.remove('hp-faq-highlight'), 2400);
+        }
+    }
+}
+
 /* ==========================================================================
-   Deposit QR via /api/qr-svg & Withdrawals
+   Deposit QR via /api/qr-svg, Main Wallet Transfers, Paystack Verify & Withdrawals
    ========================================================================== */
+
+const PENDING_DEPOSIT_REF_KEY = 'solabort_pending_deposit_ref';
 
 function getSelectedDepositToken() {
     const el = document.getElementById('deposit-pollar-token');
     return (el && el.value ? el.value : 'SOL').toUpperCase();
+}
+
+function setQuickDepositAmount(inputId, val) {
+    const inp = document.getElementById(inputId);
+    if (!inp) return;
+    inp.value = String(val);
+    if (inputId === 'deposit-paystack-sol') {
+        updateDepositNairaEstimate();
+    } else {
+        updateDepositQrAmount();
+    }
+}
+
+function syncDepositWalletAmountFromPollar() {
+    const pEl = document.getElementById('deposit-pollar-amt');
+    const wEl = document.getElementById('deposit-wallet-sol');
+    if (pEl && wEl) {
+        wEl.value = pEl.value;
+        updateDepositQrAmount();
+    }
+}
+
+function syncDepositTokenFromPollar() {
+    const pTok = document.getElementById('deposit-pollar-token-tab');
+    const wTok = document.getElementById('deposit-pollar-token');
+    if (pTok && wTok) {
+        wTok.value = pTok.value;
+        updateDepositQrAmount();
+    }
 }
 
 function buildDepositSolanaUri(wallet, rawAmount, token = null) {
@@ -4986,12 +5331,17 @@ function updateDepositQrAmount() {
     const wallet = (m.wallet || '').trim();
     const qrBox = document.getElementById('deposit-qr-box');
     const uriLink = document.getElementById('deposit-solana-uri-link');
+    const openAppBtn = document.getElementById('btn-open-main-wallet-app');
     const amtEl = document.getElementById('deposit-wallet-sol');
+    const pollarAmtEl = document.getElementById('deposit-pollar-amt');
+    const pollarTokEl = document.getElementById('deposit-pollar-token-tab');
     const amtPill = document.getElementById('deposit-qr-modal-amount');
     const modalAddr = document.getElementById('deposit-qr-modal-addr');
-    if (!wallet) return;
     const tok = getSelectedDepositToken();
     const rawAmt = amtEl ? amtEl.value : '0.1';
+    if (pollarAmtEl && document.activeElement !== pollarAmtEl) pollarAmtEl.value = rawAmt;
+    if (pollarTokEl && document.activeElement !== pollarTokEl) pollarTokEl.value = tok;
+    if (!wallet) return;
     const solUri = buildDepositSolanaUri(wallet, rawAmt, tok);
     if (amtPill) {
         const amtNum = parseFloat(rawAmt || '0');
@@ -5012,6 +5362,9 @@ function updateDepositQrAmount() {
     }
     if (uriLink) {
         uriLink.href = solUri;
+    }
+    if (openAppBtn) {
+        openAppBtn.href = solUri;
     }
 }
 
@@ -5040,7 +5393,7 @@ function closeDepositQrModal() {
 }
 
 function switchDepositTab(tabKey, clearStatus = true) {
-    let target = ['wallet', 'paystack', 'faucet'].includes(tabKey) ? tabKey : 'wallet';
+    let target = ['wallet', 'pollar', 'paystack', 'faucet'].includes(tabKey) ? tabKey : 'wallet';
     if (target === 'faucet' && !runtimeInfo.is_devnet) {
         target = 'wallet';
     }
@@ -5048,6 +5401,7 @@ function switchDepositTab(tabKey, clearStatus = true) {
 
     const map = {
         wallet: { btn: document.getElementById('tab-dep-wallet'), panel: document.getElementById('panel-dep-wallet') },
+        pollar: { btn: document.getElementById('tab-dep-pollar'), panel: document.getElementById('panel-dep-pollar') },
         paystack: { btn: document.getElementById('tab-dep-paystack'), panel: document.getElementById('panel-dep-paystack') },
         faucet: { btn: document.getElementById('tab-dep-faucet'), panel: document.getElementById('panel-dep-faucet') },
     };
@@ -5071,17 +5425,58 @@ function switchDepositTab(tabKey, clearStatus = true) {
     }
 }
 
+function getEffectivePlatformSolNairaRate() {
+    const plat = Number(currentDash && currentDash.platform_sol_naira_rate);
+    if (Number.isFinite(plat) && plat > 0) return plat;
+    const setRate = Number(currentDash && currentDash.settings && currentDash.settings.sol_naira_rate);
+    if (Number.isFinite(setRate) && setRate > 0) return setRate;
+    return 93500;
+}
+
 function updateDepositNairaEstimate() {
     const estEl = document.getElementById('deposit-paystack-ngn-est');
+    const rateEl = document.getElementById('deposit-paystack-rate-label');
     const inp = document.getElementById('deposit-paystack-sol');
+    const rate = getEffectivePlatformSolNairaRate();
+    if (rateEl) {
+        rateEl.innerText = `Rate: ₦${Math.round(rate).toLocaleString('en-US')} / SOL`;
+    }
     if (!estEl || !inp) return;
     const amt = parseFloat(inp.value || '0');
-    const rate = Number((currentDash && currentDash.settings && currentDash.settings.sol_naira_rate) || 93500);
     if (!Number.isFinite(amt) || amt <= 0) {
         estEl.innerText = '≈ ₦0';
         return;
     }
     estEl.innerText = `≈ ₦${Math.round(amt * rate).toLocaleString('en-US')}`;
+}
+
+function syncPendingPaystackVerifyBox() {
+    const box = document.getElementById('deposit-paystack-verify-box');
+    const inp = document.getElementById('deposit-paystack-verify-ref');
+    if (!box || !inp) return;
+    let pendingRef = '';
+    try { pendingRef = (localStorage.getItem(PENDING_DEPOSIT_REF_KEY) || '').trim(); } catch (e) {}
+    if (pendingRef) {
+        if (!inp.value.trim()) inp.value = pendingRef;
+        box.classList.remove('hidden');
+    }
+}
+
+function togglePaystackVerifyBox() {
+    const box = document.getElementById('deposit-paystack-verify-box');
+    const inp = document.getElementById('deposit-paystack-verify-ref');
+    if (!box) return;
+    const willOpen = box.classList.contains('hidden');
+    box.classList.toggle('hidden', !willOpen);
+    if (willOpen && inp) setTimeout(() => inp.focus(), 20);
+}
+
+function clearPendingPaystackDepositRef() {
+    try { localStorage.removeItem(PENDING_DEPOSIT_REF_KEY); } catch (e) {}
+    const box = document.getElementById('deposit-paystack-verify-box');
+    const inp = document.getElementById('deposit-paystack-verify-ref');
+    if (inp) inp.value = '';
+    if (box) box.classList.add('hidden');
 }
 
 function renderDepositWithdrawPanel(data) {
@@ -5101,6 +5496,7 @@ function renderDepositWithdrawPanel(data) {
     const addrEl = document.getElementById('deposit-wallet-addr');
     const qrBox = document.getElementById('deposit-qr-box');
     const uriLink = document.getElementById('deposit-solana-uri-link');
+    const openAppBtn = document.getElementById('btn-open-main-wallet-app');
     const tabFaucet = document.getElementById('tab-dep-faucet');
     const expLink = document.getElementById('transfers-explorer-wallet-link');
     const ncExpLink = document.getElementById('nc-explorer-wallet-link');
@@ -5121,6 +5517,10 @@ function renderDepositWithdrawPanel(data) {
             uriLink.href = solUri;
             uriLink.classList.remove('hidden');
         }
+        if (openAppBtn) {
+            openAppBtn.href = solUri;
+            openAppBtn.classList.remove('hidden');
+        }
         const expUrl = buildSolanaExplorerUrl('address', m.wallet);
         if (expLink) {
             expLink.href = expUrl;
@@ -5139,6 +5539,10 @@ function renderDepositWithdrawPanel(data) {
             uriLink.href = '#';
             uriLink.classList.add('hidden');
         }
+        if (openAppBtn) {
+            openAppBtn.href = '#';
+            openAppBtn.classList.add('hidden');
+        }
         if (expLink) {
             expLink.href = 'https://explorer.solana.com';
             expLink.classList.add('hidden');
@@ -5154,9 +5558,10 @@ function renderDepositWithdrawPanel(data) {
     }
     switchDepositTab(activeDepositTab, false);
     updateDepositNairaEstimate();
+    syncPendingPaystackVerifyBox();
 
     if (m.wallet_type === 'custodial') {
-        banner.innerHTML = '<strong class="hp-text">Easy Wallet active:</strong> Send SOL to any student wallet or withdraw anytime.';
+        banner.innerHTML = '<strong class="hp-text">Easy Wallet active:</strong> Send SOL to any Solana wallet or withdraw to Phantom anytime.';
         btnW.disabled = false;
     } else {
         banner.innerHTML = '<strong class="hp-accent-text">Pro Wallet active:</strong> Funds stay directly inside Pollar, Phantom, or Solflare.';
@@ -5172,8 +5577,9 @@ async function depositWithPollar() {
             showToast('Bind a wallet first.', true);
             return;
         }
-        const amt = parseFloat(document.getElementById('deposit-wallet-sol')?.value || '0');
-        const tok = (document.getElementById('deposit-pollar-token')?.value || 'SOL').toUpperCase();
+        const rawVal = document.getElementById('deposit-pollar-amt')?.value || document.getElementById('deposit-wallet-sol')?.value || '0';
+        const amt = parseFloat(rawVal);
+        const tok = (document.getElementById('deposit-pollar-token-tab')?.value || document.getElementById('deposit-pollar-token')?.value || 'SOL').toUpperCase();
         const out = document.getElementById('deposit-result');
         if (!Number.isFinite(amt) || amt <= 0) {
             showToast('Enter a positive amount to deposit via Pollar.', true);
@@ -5291,6 +5697,7 @@ async function depositFromMainWallet() {
 
         const provider = (window.phantom && window.phantom.solana)
             || (window.solflare && window.solflare.isSolflare ? window.solflare : null)
+            || (window.backpack && window.backpack.solana)
             || window.solana
             || null;
 
@@ -5300,7 +5707,7 @@ async function depositFromMainWallet() {
                 await provider.connect();
                 senderPubkey = provider.publicKey ? provider.publicKey.toString() : '';
             } catch (err) {
-                showToast(err?.message || 'Wallet connection cancelled. Use QR or wallet link instead.', true);
+                showToast(err?.message || 'Wallet connection cancelled. Use QR or Open Wallet App instead.', true);
                 return;
             }
         }
@@ -5316,20 +5723,53 @@ async function depositFromMainWallet() {
             const data = await res.json();
             if (!res.ok) throw new Error(data.detail || 'Could not prepare main-wallet deposit.');
 
+            // If desktop wallet + web3 available, sign & confirm right in-page; else open /sign/{tx_id}
+            if (data.unsigned_tx_b64 && data.tx_id && provider && typeof window.solanaWeb3 !== 'undefined' && typeof provider.signAndSendTransaction === 'function') {
+                try {
+                    const raw = atob(data.unsigned_tx_b64);
+                    const bytes = new Uint8Array(raw.length);
+                    for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+                    const txObj = window.solanaWeb3.Transaction.from(bytes);
+                    const signedRes = await provider.signAndSendTransaction(txObj);
+                    const txSig = (signedRes && signedRes.signature) ? signedRes.signature : String(signedRes || '');
+                    if (txSig) {
+                        const confRes = await apiFetch(`/api/tx/${encodeURIComponent(data.tx_id)}/confirm`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ signature: txSig }),
+                        });
+                        const confData = await confRes.json().catch(() => ({}));
+                        await refreshDashboard();
+                        _renderDepositStatusDom(
+                            out,
+                            `Funded ${amt} SOL from main wallet! `,
+                            confData.explorer_url || buildSolanaExplorerUrl('tx', txSig),
+                            'View TX \u2192',
+                            ''
+                        );
+                        showToast(`Received ${amt} SOL from your main wallet.`);
+                        return;
+                    }
+                } catch (inlineErr) {
+                    // Fall back cleanly to /sign/{tx_id} page if user prefers signing there
+                }
+            }
+
             if (data.sign_url) {
                 window.open(data.sign_url, '_blank');
                 _renderDepositStatusDom(
                     out,
-                    `Transfer prepared for ${amt} ${tok} from ${senderPubkey.slice(0, 6)}... `,
+                    `Transfer ready for ${amt} ${tok} from ${senderPubkey.slice(0, 6)}... `,
                     data.sign_url,
                     'Approve & Sign Transfer \u2192',
                     ' (click Refresh after signing).'
                 );
                 showToast(`Opened signing page to send ${amt} ${tok} from your main wallet.`);
             } else {
+                const payUrl = data.solana_pay_url || buildDepositSolanaUri(wallet, amt, tok);
                 const qrBox = document.getElementById('deposit-qr-box');
                 const uriLink = document.getElementById('deposit-solana-uri-link');
-                const payUrl = data.solana_pay_url || buildDepositSolanaUri(wallet, amt, tok);
+                const openAppBtn = document.getElementById('btn-open-main-wallet-app');
                 if (payUrl) {
                     if (qrBox) {
                         const img = qrBox.querySelector('img');
@@ -5339,15 +5779,20 @@ async function depositFromMainWallet() {
                         uriLink.href = payUrl;
                         uriLink.classList.remove('hidden');
                     }
+                    if (openAppBtn) {
+                        openAppBtn.href = payUrl;
+                        openAppBtn.classList.remove('hidden');
+                    }
                 }
                 _renderDepositStatusDom(
                     out,
-                    `Ready for ${amt} ${tok}: scan QR or tap Open App. `,
+                    `Ready to receive ${amt} ${tok}. Copy your address, scan QR, or `,
                     payUrl,
-                    'Open App \u2192',
+                    'Open in Phantom / Solflare App \u2192',
                     ''
                 );
-                showToast(`Ready for ${amt} ${tok}: scan QR or tap Open App.`);
+                openDepositQrModal();
+                showToast(`Scan QR or tap Open App to send ${amt} ${tok} from your main wallet.`);
             }
         } catch (e) {
             showToast(e.message, true);
@@ -5404,16 +5849,133 @@ async function depositWithPaystack() {
             });
             const data = await res.json();
             if (!res.ok) throw new Error(data.detail || 'Paystack deposit failed.');
-            if (data.checkout_url) window.open(data.checkout_url, '_blank');
+
+            const ref = String(data.reference || '').trim();
+            if (ref) {
+                try { localStorage.setItem(PENDING_DEPOSIT_REF_KEY, ref); } catch (e) {}
+                const verifyInp = document.getElementById('deposit-paystack-verify-ref');
+                const verifyBox = document.getElementById('deposit-paystack-verify-box');
+                if (verifyInp) verifyInp.value = ref;
+                if (verifyBox) verifyBox.classList.remove('hidden');
+            }
+
+            if (data.checkout_url && !data.demo_mode) {
+                window.open(data.checkout_url, '_blank');
+            }
+
+            const nairaFmt = Number(data.amount_naira || 0).toLocaleString('en-US');
             if (out) {
-                out.innerHTML = `Paystack opened (${escapeHtml(data.reference)}, &#8358;${data.amount_naira}). Reply <code class="mono">I paid ${escapeHtml(data.reference)}</code> after payment.`;
+                if (data.demo_mode) {
+                    out.innerHTML = `Paystack demo order created (<code class="mono">${escapeHtml(ref)}</code>, &#8358;${nairaFmt}). Click <strong>Verify &amp; Credit SOL</strong> above to simulate verification.`;
+                } else {
+                    _renderDepositStatusDom(
+                        out,
+                        `Paystack checkout opened (${ref}, ₦${nairaFmt}). Complete payment, then click Verify & Credit SOL above or `,
+                        data.checkout_url,
+                        'Re-open Paystack Checkout \u2192',
+                        ''
+                    );
+                }
                 out.classList.remove('hidden');
             }
-            showToast(`Paystack checkout opened for ${amt} SOL (₦${data.amount_naira}).`);
+            showToast(
+                data.demo_mode
+                    ? `Demo Paystack order ${ref} ready (₦${nairaFmt}). Click Verify & Credit SOL.`
+                    : `Paystack checkout opened for ${amt} SOL (₦${nairaFmt}).`
+            );
         } catch (e) {
             showToast(e.message, true);
         }
     });
+}
+
+async function verifyPaystackDeposit(refOverride = '', silentPending = false) {
+    const btn = document.getElementById('btn-verify-paystack-deposit');
+    const inp = document.getElementById('deposit-paystack-verify-ref');
+    const out = document.getElementById('deposit-result');
+    const ref = String(refOverride || (inp ? inp.value : '') || '').trim().toUpperCase();
+    if (!ref) {
+        showToast('Enter your Paystack deposit reference (DEP-...) first.', true);
+        if (inp) inp.focus();
+        return;
+    }
+
+    const run = async () => {
+        try {
+            const res = await apiFetch('/api/dashboard/deposit/paystack/verify', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ reference: ref }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Paystack verification failed.');
+
+            if (data.verified && data.fulfilled) {
+                clearPendingPaystackDepositRef();
+                await refreshDashboard();
+                _renderDepositStatusDom(
+                    out,
+                    `${data.message || `Credited ${data.amount_sol} SOL!`} `,
+                    data.explorer_url || '',
+                    data.explorer_url ? 'View Solana TX \u2192' : '',
+                    ''
+                );
+                showToast(data.message || `Credited ${data.amount_sol} SOL to your wallet.`);
+            } else if (data.verified && !data.fulfilled) {
+                if (out) {
+                    out.textContent = data.message || 'Payment verified! Treasury refill is in progress; keep your reference and retry shortly.';
+                    out.classList.remove('hidden');
+                }
+                showToast(data.message || 'Payment confirmed! SOL delivery queued.', 'info');
+            } else {
+                if (out) {
+                    out.textContent = data.message || 'Payment is not confirmed on Paystack yet. Complete checkout first, then click Verify again.';
+                    out.classList.remove('hidden');
+                }
+                if (!silentPending) {
+                    showToast(data.message || 'Payment not confirmed on Paystack yet.', 'info');
+                }
+            }
+        } catch (e) {
+            showToast(e.message || 'Could not verify Paystack deposit.', true);
+        }
+    };
+
+    if (btn) {
+        return withButtonBusy(btn, run);
+    }
+    return run();
+}
+
+async function handlePaystackDepositRedirectOnBoot(isAuthed) {
+    if (!isAuthed) return;
+    let depRef = '';
+    try {
+        const params = new URLSearchParams(window.location.search || '');
+        const raw = (params.get('deposit_ref') || params.get('reference') || params.get('trxref') || '').trim();
+        if (raw.toUpperCase().startsWith('DEP-')) {
+            depRef = raw.toUpperCase();
+            params.delete('deposit_ref');
+            params.delete('reference');
+            params.delete('trxref');
+            const qs = params.toString();
+            const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash || ''}`;
+            window.history.replaceState({}, '', cleanUrl);
+        }
+    } catch (e) {}
+
+    if (depRef) {
+        try { localStorage.setItem(PENDING_DEPOSIT_REF_KEY, depRef); } catch (e) {}
+        navigatePage('transfers');
+        switchDepositTab('paystack', false);
+        const inp = document.getElementById('deposit-paystack-verify-ref');
+        const box = document.getElementById('deposit-paystack-verify-box');
+        if (inp) inp.value = depRef;
+        if (box) box.classList.remove('hidden');
+        await verifyPaystackDeposit(depRef, false);
+    } else {
+        syncPendingPaystackVerifyBox();
+    }
 }
 
 async function withdrawToPhantom(skipConfirm = false) {

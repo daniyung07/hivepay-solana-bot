@@ -640,7 +640,10 @@ def api_auth_me(request: Request):
         wa_session=ctx["whatsapp_session"],
         is_devnet=is_devnet,
     )
+    import command_router as _cmd_router
+
     sol_rate = float((ctx.get("settings") or {}).get("sol_naira_rate") or 93500.0)
+    platform_rate = float(_cmd_router.get_platform_sol_naira_rate())
     market_rates = solana_engine.get_sol_market_rates(sol_rate)
     license_history = solana_db.list_merchant_license_history(
         merchant["phone"],
@@ -655,6 +658,7 @@ def api_auth_me(request: Request):
         "wallet_balance_sol": balance_sol,
         "wallet_balance_usdc": balance_usdc,
         "market_rates": market_rates,
+        "platform_sol_naira_rate": platform_rate,
         "solana_cluster": cluster,
         "is_devnet": is_devnet,
         "subscription": ctx["subscription"],

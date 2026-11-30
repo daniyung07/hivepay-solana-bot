@@ -98,6 +98,7 @@ def initialize_payment(
             "authorization_url": f"https://checkout.paystack.com/{reference}",
             "access_code": reference,
             "reference": reference,
+            "demo_mode": True,
         }
 
     amount_kobo = int(round(amount_naira * 100))
@@ -105,7 +106,7 @@ def initialize_payment(
     # Normalize email: Paystack requires a syntactically valid email
     clean_email = email.strip()
     if not clean_email or "@" not in clean_email:
-        clean_email = "customer@solanabot.trade"
+        clean_email = "customer@solabort.trade"
 
     payload: Dict[str, Any] = {
         "email": clean_email,
@@ -148,6 +149,7 @@ def initialize_payment(
         "authorization_url": result_data.get("authorization_url", ""),
         "access_code": result_data.get("access_code", ""),
         "reference": result_data.get("reference", reference),
+        "demo_mode": False,
     }
 
 
@@ -192,7 +194,7 @@ def verify_payment(
             "reference": clean_ref,
             "amount_paid_naira": expected_naira,
             "expected_naira": expected_naira,
-            "customer_email": "demo_customer@solanabot.trade",
+            "customer_email": "demo_customer@solabort.trade",
             "channel": "bank_transfer",
             "paid_at": time.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "message": "Payment verified successfully (Demo Mode).",
@@ -286,16 +288,21 @@ def extract_reference_from_text(text: str) -> Optional[str]:
     Helper to detect Paystack reference strings inside user text or OCR receipts.
     Matches patterns like:
       - sol_buy_...
+      - DEP-<merchant_id>-<hex>
       - paystack_...
-      - 10+ character alphanumeric references
+      - 8-40 character alphanumeric references after Reference:/Ref:
     """
     if not text:
         return None
 
-    # Priority 1: Specific bot format "sol_buy_..."
+    # Priority 1: Specific bot / portal wallet deposit formats
     m = re.search(r"\b(sol_buy_[a-zA-Z0-9_\-]+)\b", text, re.IGNORECASE)
     if m:
         return m.group(1)
+
+    m = re.search(r"\b(DEP-\d+-[a-zA-Z0-9_\-]+)\b", text, re.IGNORECASE)
+    if m:
+        return m.group(1).upper()
 
     # Priority 2: Generic Paystack reference pattern: "Reference: ABC123XYZ"
     m = re.search(r"(?:reference|ref|txn\s*id|transaction\s*ref)[:\s#]+([a-zA-Z0-9_\-]{8,40})\b", text, re.IGNORECASE)
@@ -305,61 +312,136 @@ def extract_reference_from_text(text: str) -> Optional[str]:
     return None
 
 
-NIGERIAN_BANKS = [
-    {"name": "OPay", "code": "999992"},
-    {"name": "PalmPay", "code": "999991"},
-    {"name": "Kuda Bank", "code": "50211"},
-    {"name": "Moniepoint MFB", "code": "50515"},
-    {"name": "Access Bank", "code": "044"},
-    {"name": "GTBank (Guaranty Trust)", "code": "058"},
-    {"name": "Zenith Bank", "code": "057"},
-    {"name": "First Bank of Nigeria", "code": "011"},
-    {"name": "United Bank for Africa (UBA)", "code": "033"},
-    {"name": "Fidelity Bank", "code": "070"},
-    {"name": "Stanbic IBTC Bank", "code": "221"},
-    {"name": "Sterling Bank", "code": "232"},
-    {"name": "Wema Bank", "code": "035"},
-    {"name": "Union Bank of Nigeria", "code": "032"},
-    {"name": "FCMB", "code": "214"},
-    {"name": "Ecobank Nigeria", "code": "050"},
-    {"name": "Polaris Bank", "code": "076"},
-    {"name": "Keystone Bank", "code": "082"},
-    {"name": "Providus Bank", "code": "101"},
-    {"name": "Jaiz Bank", "code": "301"},
-    {"name": "VFD Microfinance Bank", "code": "566"},
+NIGERIAN_BANKS: list[Dict[str, Any]] = [
+    {"name": "OPay", "code": "999992", "popular": True, "aliases": "opay digital services paycom wallet"},
+    {"name": "PalmPay", "code": "999991", "popular": True, "aliases": "palmpay palm pay wallet"},
+    {"name": "Kuda Bank", "code": "50211", "popular": True, "aliases": "kuda mfb microfinance"},
+    {"name": "Moniepoint MFB", "code": "50515", "popular": True, "aliases": "moniepoint monie point teamapt mfb"},
+    {"name": "GTBank (Guaranty Trust)", "code": "058", "popular": True, "aliases": "gtb gtbank guaranty trust bank"},
+    {"name": "Access Bank", "code": "044", "popular": True, "aliases": "access diamond bank"},
+    {"name": "Zenith Bank", "code": "057", "popular": True, "aliases": "zenith"},
+    {"name": "First Bank of Nigeria", "code": "011", "popular": True, "aliases": "fbn firstbank first bank"},
+    {"name": "United Bank for Africa (UBA)", "code": "033", "popular": True, "aliases": "uba united bank for africa"},
+    {"name": "Fidelity Bank", "code": "070", "popular": False, "aliases": "fidelity"},
+    {"name": "Stanbic IBTC Bank", "code": "221", "popular": False, "aliases": "stanbic ibtc"},
+    {"name": "Sterling Bank", "code": "232", "popular": False, "aliases": "sterling"},
+    {"name": "Wema Bank", "code": "035", "popular": False, "aliases": "wema alat"},
+    {"name": "Union Bank of Nigeria", "code": "032", "popular": False, "aliases": "union bank"},
+    {"name": "FCMB", "code": "214", "popular": False, "aliases": "first city monument bank fcmb"},
+    {"name": "Ecobank Nigeria", "code": "050", "popular": False, "aliases": "ecobank eco"},
+    {"name": "Polaris Bank", "code": "076", "popular": False, "aliases": "polaris skye"},
+    {"name": "Keystone Bank", "code": "082", "popular": False, "aliases": "keystone"},
+    {"name": "Providus Bank", "code": "101", "popular": False, "aliases": "providus"},
+    {"name": "Jaiz Bank", "code": "301", "popular": False, "aliases": "jaiz"},
+    {"name": "VFD Microfinance Bank", "code": "566", "popular": False, "aliases": "vbank vfd mfb"},
 ]
+
+_CURATED_BY_CODE: Dict[str, Dict[str, Any]] = {str(b["code"]): b for b in NIGERIAN_BANKS}
+_POPULAR_CODE_ORDER: Dict[str, int] = {
+    str(b["code"]): idx for idx, b in enumerate(NIGERIAN_BANKS) if b.get("popular")
+}
 
 _BANK_CACHE: Dict[str, Any] = {"fetched_at": 0.0, "banks": []}
 
 
-def list_banks(secret_key: Optional[str] = None) -> list[Dict[str, str]]:
-    """Return supported Nigerian banks/fintechs (Paystack /bank when configured, else curated list)."""
+def _merge_and_rank_banks(raw_banks: list[Dict[str, Any]]) -> list[Dict[str, Any]]:
+    """
+    Merge Paystack's full Nigerian bank catalog with our curated top fintech/bank entries,
+    deduplicate by bank code, attach search aliases, and pin popular banks at the top.
+    """
+    by_code: Dict[str, Dict[str, Any]] = {}
+
+    for b in NIGERIAN_BANKS:
+        code = str(b["code"]).strip()
+        by_code[code] = {
+            "name": str(b["name"]).strip(),
+            "code": code,
+            "popular": bool(b.get("popular", False)),
+            "aliases": str(b.get("aliases") or "").strip(),
+        }
+
+    for item in raw_banks:
+        name = str(item.get("name") or "").strip()
+        code = str(item.get("code") or "").strip()
+        if not name or not code:
+            continue
+        curated = _CURATED_BY_CODE.get(code)
+        if curated:
+            # Keep clean short label (e.g. "OPay") while keeping Paystack's full name searchable via aliases
+            extra_alias = name.lower() if name.lower() != curated["name"].lower() else ""
+            merged_aliases = " ".join(
+                part for part in (curated.get("aliases", ""), extra_alias) if part
+            ).strip()
+            by_code[code] = {
+                "name": curated["name"],
+                "code": code,
+                "popular": bool(curated.get("popular", False)),
+                "aliases": merged_aliases,
+            }
+        elif code not in by_code:
+            by_code[code] = {
+                "name": name,
+                "code": code,
+                "popular": False,
+                "aliases": "",
+            }
+
+    popular_rows = [
+        by_code[code]
+        for code in sorted(_POPULAR_CODE_ORDER.keys(), key=lambda c: _POPULAR_CODE_ORDER[c])
+        if code in by_code
+    ]
+    other_rows = sorted(
+        [entry for code, entry in by_code.items() if code not in _POPULAR_CODE_ORDER],
+        key=lambda entry: entry["name"].lower(),
+    )
+    return popular_rows + other_rows
+
+
+def list_banks(secret_key: Optional[str] = None) -> list[Dict[str, Any]]:
+    """
+    Return the complete searchable list of Nigerian banks and fintechs.
+    Pins popular fintechs/banks (OPay, PalmPay, Kuda, Moniepoint, GTBank, Access, Zenith, First Bank, UBA)
+    at the top and fetches all pages from Paystack /bank when a key is configured.
+    """
     now = time.time()
     if _BANK_CACHE["banks"] and (now - float(_BANK_CACHE["fetched_at"])) < 3600:
         return list(_BANK_CACHE["banks"])
 
     lookup_key = _resolve_lookup_key(secret_key=secret_key)
     if _is_demo_mode(secret_key=lookup_key) or not lookup_key.startswith("sk_"):
-        return list(NIGERIAN_BANKS)
+        return _merge_and_rank_banks([])
 
     try:
-        url = f"{PAYSTACK_BASE_URL}/bank?country=nigeria&perPage=100"
-        resp = requests.get(url, headers=_get_headers(secret_key=lookup_key), timeout=8.0)
-        body = resp.json()
-        if body.get("status") and isinstance(body.get("data"), list):
-            banks = [
-                {"name": str(b.get("name") or "").strip(), "code": str(b.get("code") or "").strip()}
-                for b in body["data"]
-                if b.get("name") and b.get("code")
-            ]
-            if banks:
-                _BANK_CACHE["banks"] = banks
-                _BANK_CACHE["fetched_at"] = now
-                return list(banks)
+        headers = _get_headers(secret_key=lookup_key)
+        fetched: list[Dict[str, Any]] = []
+        next_cursor: Optional[str] = None
+        for page_idx in range(5):
+            params: Dict[str, Any] = {"country": "nigeria", "perPage": 200}
+            if next_cursor:
+                params["use_cursor"] = "true"
+                params["next"] = next_cursor
+            resp = requests.get(f"{PAYSTACK_BASE_URL}/bank", params=params, headers=headers, timeout=8.0)
+            body = resp.json()
+            if not (body.get("status") and isinstance(body.get("data"), list)):
+                break
+            batch = body["data"]
+            fetched.extend(batch)
+            meta = body.get("meta") if isinstance(body.get("meta"), dict) else {}
+            cursor = str(meta.get("next") or "").strip()
+            if not cursor or cursor == next_cursor or len(batch) < 200:
+                break
+            next_cursor = cursor
+
+        if fetched:
+            merged = _merge_and_rank_banks(fetched)
+            _BANK_CACHE["banks"] = merged
+            _BANK_CACHE["fetched_at"] = now
+            return list(merged)
     except Exception as exc:
         logger.debug("Paystack /bank fetch failed, using curated bank list: %s", exc)
 
-    return list(NIGERIAN_BANKS)
+    return _merge_and_rank_banks([])
 
 
 def resolve_bank_account(
@@ -385,7 +467,8 @@ def resolve_bank_account(
     if not clean_code and clean_bank_name:
         low_target = clean_bank_name.lower()
         for b in banks_list:
-            if b["name"].lower() == low_target or low_target in b["name"].lower():
+            haystack = f"{b.get('name', '')} {b.get('aliases', '')}".lower()
+            if b["name"].lower() == low_target or low_target in haystack:
                 clean_code = b["code"]
                 clean_bank_name = b["name"]
                 break

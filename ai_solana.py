@@ -329,10 +329,10 @@ class SolanaAIAgent:
         )
         paid_match = (
             norm_low == "paid"
-            or bool(re.fullmatch(r"(?:i\s+)?(?:just\s+)?paid(?:\s+sol_buy_[a-zA-Z0-9_\-]+)?", norm_low))
+            or bool(re.fullmatch(r"(?:i\s+)?(?:just\s+)?paid(?:\s+(?:sol_buy_|dep-)[a-zA-Z0-9_\-]+)?", norm_low))
             or bool(
                 re.search(
-                    r"(?i)\b(?:i\s+don\s+pay|e\s+don\s+enter|i\s+don\s+send\s+am|i\s+don\s+transfer|i\s+don\s+wire|confirm\s+am|see\s+my\s+receipt|verify\s+am|i\s+pay\s+finish|alert\s+don\s+drop|i\s*(?:'|\u2019)?(?:ve|have)\s+(?:just\s+)?paid|i\s+just\s+paid|just\s+paid|paid\s+for\s+(?:the\s+|my\s+)?(?:order|sol|solana)|i\s+paid\s+for\s+(?:the\s+|my\s+)?(?:order|sol|solana)|(?:i\s+)?paid\s+sol_buy_[a-zA-Z0-9_\-]+|payment\s+(?:done|sent|completed|made)|done\s+(?:payment|paying)|transfer\s+done|sent\s+(?:the\s+)?money)\b",
+                    r"(?i)\b(?:i\s+don\s+pay|e\s+don\s+enter|i\s+don\s+send\s+am|i\s+don\s+transfer|i\s+don\s+wire|confirm\s+am|see\s+my\s+receipt|verify\s+am|i\s+pay\s+finish|alert\s+don\s+drop|i\s*(?:'|\u2019)?(?:ve|have)\s+(?:just\s+)?paid|i\s+just\s+paid|just\s+paid|paid\s+for\s+(?:the\s+|my\s+)?(?:order|sol|solana)|i\s+paid\s+for\s+(?:the\s+|my\s+)?(?:order|sol|solana)|(?:i\s+)?paid\s+(?:sol_buy_|dep-)[a-zA-Z0-9_\-]+|payment\s+(?:done|sent|completed|made)|done\s+(?:payment|paying)|transfer\s+done|sent\s+(?:the\s+)?money)\b",
                     low,
                 )
             )

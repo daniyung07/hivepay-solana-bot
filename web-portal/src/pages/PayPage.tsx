@@ -29,7 +29,10 @@ interface PayPageProps {
 
 export function PayPage({ pollar }: PayPageProps) {
   const { id = '' } = useParams();
-  const { usdcMint } = getPortalConfig();
+  const { usdcMint, cluster } = getPortalConfig();
+  const isMainnet = cluster === 'mainnet-beta';
+  const clusterLabel = isMainnet ? 'Mainnet' : 'Devnet';
+  const clusterQuery = isMainnet ? '' : `?cluster=${encodeURIComponent(cluster || 'devnet')}`;
 
   const [tx, setTx] = useState<PortalTransactionRecord | null>(null);
   const [loading, setLoading] = useState(true);
@@ -117,7 +120,7 @@ export function PayPage({ pollar }: PayPageProps) {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/70 p-12 text-slate-300">
+      <div className="flex items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900 p-12 text-zinc-300">
         <Loader2 className="mr-3 h-5 w-5 animate-spin text-emerald-400" />
         Loading Solana payment intent...
       </div>
@@ -126,23 +129,23 @@ export function PayPage({ pollar }: PayPageProps) {
 
   if (loadError || !tx) {
     return (
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-8 text-center">
+      <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-8 text-center">
         <ShieldAlert className="mx-auto h-10 w-10 text-amber-400" />
         <h1 className="mt-3 text-xl font-bold text-white">Payment Link Not Ready</h1>
-        <p className="mt-2 text-sm text-slate-400">
+        <p className="mt-2 text-sm text-zinc-400">
           {loadError || 'Payment intent missing.'} Simulated Playground links stay inside the sandbox; ask your merchant for a live checkout link if needed.
         </p>
         <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
           <Link
             to="/connect"
-            className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500"
           >
             Connect Wallet First
             <ArrowRight className="h-4 w-4" />
           </Link>
           <a
             href="/"
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-700"
+            className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-sm font-semibold text-zinc-200 hover:bg-zinc-700"
           >
             Back to Dashboard
           </a>
@@ -167,13 +170,13 @@ export function PayPage({ pollar }: PayPageProps) {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl">
+      <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-6 shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className="rounded-full bg-slate-800 px-3 py-1 font-mono text-xs text-slate-300">
+          <span className="rounded-full bg-zinc-800 px-3 py-1 font-mono text-xs text-zinc-300">
             TX ID: {tx.id}
           </span>
           <span
-            className={`rounded-full px-3 py-1 text-xs font-semibold uppercase ${
+            className={`rounded-full px-3 py-1 text-xs font-semibold ${
               isConfirmed
                 ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30'
                 : 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30'
@@ -184,79 +187,78 @@ export function PayPage({ pollar }: PayPageProps) {
         </div>
 
         <div className="mt-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            Solana Devnet Transfer
+          <p className="text-xs font-semibold text-zinc-400">
+            Solana {clusterLabel} Transfer
           </p>
-          <p className="mt-1 text-4xl font-extrabold tracking-tight text-white">
+          <p className="mt-1 font-mono tabular-nums text-4xl font-extrabold tracking-tight text-white">
             {tx.amount}{' '}
             <span className="text-emerald-400">{String(tx.token || 'SOL').toUpperCase()}</span>
           </p>
         </div>
 
-        <dl className="mt-6 divide-y divide-slate-800 rounded-xl border border-slate-800 bg-slate-950/60 text-sm">
+        <dl className="mt-6 divide-y divide-zinc-800 rounded-lg border border-zinc-800 bg-zinc-950/70 text-sm">
           <div className="flex flex-wrap justify-between gap-2 px-4 py-3">
-            <dt className="text-slate-400">From WhatsApp</dt>
+            <dt className="text-zinc-400">From WhatsApp</dt>
             <dd className="font-mono text-white">{tx.sender_phone}</dd>
           </div>
           {tx.recipient_phone && (
             <div className="flex flex-wrap justify-between gap-2 px-4 py-3">
-              <dt className="text-slate-400">Recipient WhatsApp</dt>
+              <dt className="text-zinc-400">Recipient WhatsApp</dt>
               <dd className="font-mono text-white">{tx.recipient_phone}</dd>
             </div>
           )}
           <div className="flex flex-wrap justify-between gap-2 px-4 py-3">
-            <dt className="text-slate-400">Destination Wallet</dt>
+            <dt className="text-zinc-400">Destination Wallet</dt>
             <dd className="break-all font-mono text-xs text-emerald-300 sm:text-sm">
               {tx.recipient_address}
             </dd>
           </div>
           {tx.memo && (
             <div className="flex flex-wrap justify-between gap-2 px-4 py-3">
-              <dt className="text-slate-400">Memo</dt>
-              <dd className="text-slate-200">{tx.memo.replace(/\bHivePay\b/gi, 'Solabort')}</dd>
+              <dt className="text-zinc-400">Memo</dt>
+              <dd className="text-zinc-200">{tx.memo.replace(/\bHivePay\b/gi, 'Solabort')}</dd>
             </div>
           )}
         </dl>
 
         {!pollar.configured && (
-          <div className="mt-5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-200">
-            Add <code>VITE_POLLAR_PUBLISHABLE_KEY</code> to <code>web-portal/.env</code> (or
-            Railway Service 2 environment variables) before signing gasless payments.
+          <div className="mt-5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-200">
+            Add <code>VITE_POLLAR_PUBLISHABLE_KEY</code> to <code>web-portal/.env</code> before signing gasless payments.
           </div>
         )}
 
         {payError && (
-          <div className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+          <div className="mt-4 rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
             {payError}
           </div>
         )}
 
         {isConfirmed ? (
-          <div className="mt-6 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-5">
+          <div className="mt-6 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-5">
             <div className="flex items-start gap-3">
               <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-400" />
               <div className="space-y-2 text-sm">
                 <h2 className="text-base font-bold text-white">Payment Confirmed On-Chain</h2>
                 <p className="break-all font-mono text-xs text-emerald-200">{tx.tx_signature}</p>
-                <p className="text-slate-300">
+                <p className="text-zinc-300">
                   Your WhatsApp receipt (and ElevenLabs voice note if enabled in dashboard settings)
                   is being delivered automatically.
                 </p>
                 <a
-                  href={`https://explorer.solana.com/tx/${encodeURIComponent(tx.tx_signature || '')}?cluster=devnet`}
+                  href={`https://explorer.solana.com/tx/${encodeURIComponent(tx.tx_signature || '')}${clusterQuery}`}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300 hover:underline"
                 >
-                  View on Solana Explorer (Devnet)
+                  View on Solana Explorer ({clusterLabel})
                   <ExternalLink className="h-3.5 w-3.5" />
                 </a>
               </div>
             </div>
           </div>
         ) : !pollar.solanaAddress ? (
-          <div className="mt-6 space-y-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
-            <p className="text-sm font-medium text-slate-200">
+          <div className="mt-6 space-y-3 rounded-lg border border-zinc-800 bg-zinc-950/70 p-4">
+            <p className="text-sm font-medium text-zinc-200">
               Complete this gasless Solana checkout in one tap:
             </p>
             <button
@@ -264,7 +266,7 @@ export function PayPage({ pollar }: PayPageProps) {
               id="btn-pay-pollar-primary"
               disabled={!pollar.configured}
               onClick={() => pollar.openWalletModal().catch((e) => setPayError(String(e)))}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-5 py-3.5 text-base font-bold text-white shadow-sm transition hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-45"
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-5 py-3.5 text-base font-bold text-white shadow-sm transition hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Wallet className="h-5 w-5" />
               Continue &amp; Pay with Pollar
@@ -276,13 +278,13 @@ export function PayPage({ pollar }: PayPageProps) {
                 id="btn-toggle-other-methods"
                 aria-expanded={showOtherMethods}
                 onClick={() => setShowOtherMethods((prev) => !prev)}
-                className="flex w-full items-center justify-between rounded-lg border border-slate-800 bg-slate-900/70 px-3.5 py-2.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+                className="flex w-full items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
               >
                 <span>Other payment methods (Solana Pay QR / Wallet)</span>
                 {showOtherMethods ? (
-                  <ChevronUp className="h-4 w-4 text-slate-400" />
+                  <ChevronUp className="h-4 w-4 text-zinc-400" />
                 ) : (
-                  <ChevronDown className="h-4 w-4 text-slate-400" />
+                  <ChevronDown className="h-4 w-4 text-zinc-400" />
                 )}
               </button>
 
@@ -293,7 +295,7 @@ export function PayPage({ pollar }: PayPageProps) {
                       type="button"
                       id="btn-pay-solana-qr"
                       onClick={handleShowSolanaPayQr}
-                      className="flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm font-semibold text-slate-100 hover:bg-slate-800"
+                      className="flex items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2.5 text-sm font-semibold text-zinc-100 hover:bg-zinc-800"
                     >
                       <QrCode className="h-4 w-4 text-emerald-400" />
                       Solana Pay QR
@@ -303,15 +305,15 @@ export function PayPage({ pollar }: PayPageProps) {
                       id="btn-pay-google-direct"
                       disabled={!pollar.configured}
                       onClick={() => pollar.loginWithGoogle().catch((e) => setPayError(String(e)))}
-                      className="flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-slate-200 disabled:opacity-45"
+                      className="flex items-center justify-center gap-2 rounded-lg bg-white px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-zinc-200 disabled:opacity-45"
                     >
                       <KeyRound className="h-4 w-4" />
                       Google Direct
                     </button>
                   </div>
                   {showQrFallback && directPayUrl && (
-                    <div className="flex flex-col items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/90 p-4 text-center">
-                      <div className="rounded-xl bg-white p-2.5">
+                    <div className="flex flex-col items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-900 p-4 text-center">
+                      <div className="rounded-lg bg-white p-2.5">
                         <img
                           src={buildBotApiUrl(`/api/qr-svg?data=${encodeURIComponent(directPayUrl)}&size=220`)}
                           alt="Solana Pay QR Code"
@@ -333,9 +335,9 @@ export function PayPage({ pollar }: PayPageProps) {
           </div>
         ) : (
           <div className="mt-6 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
               <span>
-                Signing from: <span className="font-mono text-slate-200">{pollar.solanaAddress}</span>
+                Signing from: <span className="font-mono text-zinc-200">{pollar.solanaAddress}</span>
               </span>
               <button
                 type="button"
@@ -349,12 +351,12 @@ export function PayPage({ pollar }: PayPageProps) {
               type="button"
               disabled={!pollar.configured || payBusy}
               onClick={handleGaslessPay}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-3.5 text-base font-bold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 py-3.5 text-base font-bold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {payBusy ? (
                 <>
                   <Loader2 className="h-5 w-5 animate-spin" />
-                  Sending Gaslessly on Solana Devnet...
+                  Sending Gaslessly on Solana {clusterLabel}...
                 </>
               ) : (
                 <>

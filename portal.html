@@ -22,9 +22,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/tailwind.min.css?v=4.6">
-    <link rel="stylesheet" href="/static/portal.css?v=4.6">
-    <script src="/static/portal.js?v=4.6" defer></script>
+    <link rel="stylesheet" href="/static/tailwind.min.css?v=4.7">
+    <link rel="stylesheet" href="/static/portal.css?v=4.7">
+    <script src="/static/portal.js?v=4.7" defer></script>
 </head>
 <body class="min-h-screen antialiased">
 
@@ -102,7 +102,7 @@
                 <div id="nav-guest-badge" class="flex items-center gap-2">
                     <span class="hidden sm:inline text-xs font-medium hp-text-muted px-1">Signed Out</span>
                     <button type="button" id="btn-header-signin" onclick="openAuthModal('login')"
-                        class="btn-snap hp-btn-primary hp-header-signin-btn h-8 px-3 text-xs whitespace-nowrap">
+                        class="btn-snap hp-btn-primary h-8 px-3 text-xs whitespace-nowrap">
                         Sign In
                     </button>
                 </div>
@@ -139,10 +139,10 @@
                 <div class="hp-hero-copy">
                     <div class="hp-landing-pill">
                         <span class="hp-dot hp-dot-accent"></span>
-                        <span>WhatsApp Solana Payments</span>
+                        <span>Solana &amp; Naira inside WhatsApp</span>
                     </div>
-                    <h1 class="hp-hero-title">Instant Solana payments inside WhatsApp chat.</h1>
-                    <p class="hp-hero-subtitle">Chat with the Solabort bot on WhatsApp, or sign in to the portal.</p>
+                    <h1 class="hp-hero-title">Buy, send, and accept Solana right inside WhatsApp.</h1>
+                    <p class="hp-hero-subtitle">Fund with Paystack (OPay, bank transfer, card) or transfer directly from Phantom and Solflare. Use the web portal free, or pair a merchant WhatsApp bot.</p>
                     <div class="hp-hero-actions">
                         <a id="btn-hero-try-bot" href="https://wa.me/2349134105732?text=Hi%20Solabort%2C%20I%20want%20to%20start" target="_blank" rel="noopener noreferrer"
                             class="btn-snap hp-btn-primary hp-hero-cta">
@@ -150,10 +150,17 @@
                         </a>
                         <button type="button" id="btn-hero-signin" onclick="openAuthModal('login')"
                             class="btn-snap hp-btn-secondary hp-hero-cta">
-                            <span>Sign In</span>
+                            <span>Sign In / Create Account</span>
                         </button>
+                        <a href="#landing-faq" class="hp-link-subtle text-xs px-1 py-1">
+                            Read Q&amp;A &darr;
+                        </a>
                     </div>
-                    <p class="hp-hero-note">Free web transfers for students, with merchant WhatsApp bots.</p>
+                    <div class="hp-hero-highlights">
+                        <span class="hp-hero-highlight-item"><span class="hp-dot hp-dot-accent"></span>Free personal &amp; P2P web transfers</span>
+                        <span class="hp-hero-highlight-item"><span class="hp-dot hp-dot-accent"></span>OPay, PalmPay &amp; 200+ Nigerian banks</span>
+                        <span class="hp-hero-highlight-item"><span class="hp-dot hp-dot-accent"></span>Easy Wallet or Self-Custody Phantom</span>
+                    </div>
                 </div>
 
                 <div class="hp-hero-preview">
@@ -181,9 +188,9 @@
                         <div id="preview-chat-log" class="hp-wa-messages" aria-live="polite">
                             <div class="hp-wa-msg-user mono">Buy 0.1 SOL</div>
                             <div class="hp-wa-msg-bot">
-                                <div class="hp-wa-msg-title">Order Created</div>
-                                <div class="hp-wa-msg-body">Pay 0.1 SOL at solabort.vercel.app/pay/ord_sb8421 for instant confirmation.</div>
-                                <div class="hp-wa-msg-meta mono">Solana TX &middot; Devnet &middot; 5xKp...9mQz</div>
+                                <div class="hp-wa-msg-title">Paystack Checkout Ready</div>
+                                <div class="hp-wa-msg-body">Pay &#8358;9,350 via Paystack (OPay, Bank Transfer, or Card) to receive 0.1 SOL straight into your wallet.</div>
+                                <div class="hp-wa-msg-meta mono">Ref: sol_buy_8421 &middot; Instant Verify</div>
                             </div>
                         </div>
                         <div class="hp-wa-composer">
@@ -199,19 +206,101 @@
                 <div class="hp-card hp-metric-card">
                     <div class="mono tabular-nums hp-metric-value">&lt; 400ms</div>
                     <div class="hp-metric-label">Solana Finality</div>
-                    <p class="hp-metric-desc">Confirm SOL and USDC orders in one chat reply.</p>
+                    <p class="hp-metric-desc">Confirm SOL and USDC orders in one chat reply or browser click.</p>
                 </div>
                 <div class="hp-card hp-metric-card">
                     <div class="mono tabular-nums hp-metric-value">2 Tiers</div>
-                    <div class="hp-metric-label">Web &amp; Merchant Bot</div>
-                    <p class="hp-metric-desc">Use web transfers free, or pair a merchant WhatsApp bot.</p>
+                    <div class="hp-metric-label">Personal Web &amp; Merchant Bot</div>
+                    <p class="hp-metric-desc">Transfer free on web, or unlock a 24/7 WhatsApp storefront bot.</p>
                 </div>
                 <div class="hp-card hp-metric-card">
                     <div class="mono tabular-nums hp-metric-value">3 Rails</div>
                     <div class="hp-metric-label">SOL, USDC &amp; NGN</div>
-                    <p class="hp-metric-desc">Accept crypto links or settle straight to Nigerian banks.</p>
+                    <p class="hp-metric-desc">Fund from Phantom or Paystack and settle to OPay or any Nigerian bank.</p>
                 </div>
             </div>
+
+            <!-- Public Referencing Q&A Section (Accessible Without Signing In) -->
+            <section id="landing-faq" class="hp-landing-faq" aria-labelledby="landing-faq-heading">
+                <div class="hp-landing-faq-head">
+                    <div>
+                        <h2 id="landing-faq-heading" class="hp-landing-faq-title">Questions &amp; Answers</h2>
+                        <p class="hp-landing-faq-sub">Straight answers on buying SOL with Paystack, sending from Phantom, wallets, and Nigerian bank payouts.</p>
+                    </div>
+                    <button type="button" onclick="openAuthModal('reg')" class="btn-snap hp-btn-secondary h-8 px-3 text-xs">
+                        Create Free Account &rarr;
+                    </button>
+                </div>
+
+                <div class="hp-card px-5 py-1 text-xs">
+                    <details class="hp-faq-item py-4" open>
+                        <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
+                            <span>How do I buy SOL with Naira using Paystack?</span>
+                            <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+                        </summary>
+                        <p class="mt-2 hp-text-secondary leading-relaxed">
+                            <strong>In the Web Portal:</strong> Sign in, open <strong>Deposit &amp; Withdraw &rarr; Buy Naira</strong>, enter your SOL amount (e.g. <code class="mono">0.1</code>), and click <strong>Buy SOL via Paystack</strong>. Complete payment using OPay, Bank Transfer, Card, or USSD. When Paystack redirects you back (or when you click <strong>Verify &amp; Credit SOL</strong>), Solabort verifies the transaction with Paystack and sends the SOL straight to your wallet. <strong>On WhatsApp:</strong> Type <code class="mono">Buy 0.1 SOL</code> to get a Paystack checkout link, then reply <code class="mono">I paid &lt;reference&gt;</code>.
+                        </p>
+                        <div class="hp-faq-refs">
+                            <button type="button" onclick="openAuthModal('login')" class="hp-faq-ref-chip">Sign In to Buy Naira &rarr;</button>
+                            <button type="button" onclick="focusWhatsAppPreview(); selectPreviewScenario('buy');" class="hp-faq-ref-chip">See WhatsApp Buy Preview &uarr;</button>
+                        </div>
+                    </details>
+
+                    <details class="hp-faq-item py-4">
+                        <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
+                            <span>Can I send SOL from my main wallet (Phantom, Solflare, or Binance) to my Solabort wallet?</span>
+                            <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+                        </summary>
+                        <p class="mt-2 hp-text-secondary leading-relaxed">
+                            Yes. Every Solabort wallet is a standard Solana address. Open <strong>Deposit &amp; Withdraw &rarr; Main Wallet</strong> to: (1) click <strong>Send from Main Wallet</strong> on desktop with Phantom, Solflare, or Backpack installed for one-click signing, (2) tap <strong>Open Wallet App</strong> or <strong>Phantom Mobile</strong> on phone, or (3) copy your deposit address / scan the QR code from Phantom, Solflare, Trust Wallet, Binance, or Bybit. Funds confirm on Solana in under a second.
+                        </p>
+                        <div class="hp-faq-refs">
+                            <button type="button" onclick="openAuthModal('reg')" class="hp-faq-ref-chip">Get Your Solabort Address &rarr;</button>
+                        </div>
+                    </details>
+
+                    <details class="hp-faq-item py-4">
+                        <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
+                            <span>What is the difference between Easy Wallet (Custodial) and Pro Wallet (Self-Custody)?</span>
+                            <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+                        </summary>
+                        <p class="mt-2 hp-text-secondary leading-relaxed">
+                            <strong>Easy Wallet (Option 1)</strong> creates a Fernet-encrypted Solana wallet managed by Solabort so WhatsApp commands (<code class="mono">Send 0.1 SOL</code>, automated sales, bounties) settle automatically, and you can withdraw 100% back to your main wallet anytime. <strong>Pro Wallet (Option 2)</strong> links your own Phantom, Solflare, or Pollar public address with zero private keys stored on the server; every outgoing transfer generates a signing approval link.
+                        </p>
+                    </details>
+
+                    <details class="hp-faq-item py-4">
+                        <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
+                            <span>How do merchants receive Naira payouts to OPay, PalmPay, Kuda, or Nigerian banks?</span>
+                            <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+                        </summary>
+                        <p class="mt-2 hp-text-secondary leading-relaxed">
+                            Under <strong>Paystack &amp; Bank</strong>, merchants choose from three rails: <strong>Own Paystack API Key</strong> (instant settlement to your own Paystack account), <strong>Solabort T+1</strong> (buyers pay via Paystack and proceeds settle to your verified Nigerian bank/fintech using our searchable picker for OPay, PalmPay, Kuda, Moniepoint, GTBank, Access, UBA, Zenith, and 200+ banks), or <strong>Manual Bank Lock</strong> (buyers transfer directly to your bank while SOL stays locked until you reply <code class="mono">Confirm order &lt;id&gt;</code>).
+                        </p>
+                    </details>
+
+                    <details class="hp-faq-item py-4">
+                        <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
+                            <span>How do I connect WhatsApp on a single phone vs a laptop?</span>
+                            <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+                        </summary>
+                        <p class="mt-2 hp-text-secondary leading-relaxed">
+                            <strong>On Phone (no camera needed):</strong> Switch to the <strong>Mobile (8-Digit Code)</strong> tab on <strong>WhatsApp QR</strong>, enter your number, tap <strong>Get 8-Digit Code</strong>, and enter it inside WhatsApp &rarr; Linked Devices &rarr; Link with phone number instead. <strong>On Desktop:</strong> Open <strong>Desktop (QR Code)</strong>, click <strong>Launch &amp; Generate QR</strong>, and scan with your phone.
+                        </p>
+                    </details>
+
+                    <details class="hp-faq-item py-4">
+                        <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
+                            <span>Is Solabort free to try, and how does Devnet sandbox mode work?</span>
+                            <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+                        </summary>
+                        <p class="mt-2 hp-text-secondary leading-relaxed">
+                            Yes. Personal web wallet transfers, deposit/withdraw tools, and the Interactive Bot Playground are free forever. While running on Solana Devnet sandbox, you can claim free practice SOL via the <strong>Test SOL</strong> tab (or <code class="mono">faucet.solana.com</code> if Devnet RPC rate-limits) before switching to live merchant sales.
+                        </p>
+                    </details>
+                </div>
+            </section>
         </div>
     </section>
 
@@ -633,7 +722,7 @@
             <div class="mx-auto max-w-5xl space-y-6">
 
                 <!-- Auto-fading Toast Banner -->
-                <div id="dash-toast" aria-live="polite" class="hidden hp-toast rounded-lg px-4 py-2.5 text-xs font-medium"></div>
+                <div id="dash-toast" aria-live="polite" onclick="clearToast()" title="Click to dismiss" class="hidden hp-toast rounded-lg px-4 py-2.5 text-xs font-medium"></div>
 
                 <!-- Live Pending Option-2 Signature Approval Banner -->
                 <div id="pending-sign-banner" aria-live="polite" class="hidden space-y-2"></div>
@@ -738,7 +827,7 @@
                             </div>
                             <div class="flex items-center justify-between gap-2 border-t hp-divider pt-3">
                                 <button type="button" onclick="navigatePage('whatsapp')" class="hp-link-subtle text-xs whitespace-nowrap">QR Console &rarr;</button>
-                                <button type="button" onclick="navigatePage('faq')" class="hp-link-subtle text-xs whitespace-nowrap">Q&amp;A</button>
+                                <button type="button" onclick="openFaqTopic('commands', 'faq-whatsapp-pairing')" class="hp-link-subtle text-xs whitespace-nowrap">Q&amp;A</button>
                             </div>
                         </div>
                     </div>
@@ -852,7 +941,7 @@
                     <div class="flex flex-wrap items-center justify-between gap-3">
                         <div>
                             <h2 class="text-lg font-semibold tracking-tight hp-text">WhatsApp Web Worker</h2>
-                            <p class="mt-0.5 text-xs hp-text-muted">Launch your isolated worker and scan with Linked Devices. <button type="button" onclick="navigatePage('faq')" class="hp-link-subtle text-xs">How pairing works &rarr;</button></p>
+                            <p class="mt-0.5 text-xs hp-text-muted">Launch your isolated worker and scan with Linked Devices. <button type="button" onclick="openFaqTopic('commands', 'faq-whatsapp-pairing')" class="hp-link-subtle text-xs">How pairing works &rarr;</button></p>
                         </div>
                         <span id="wa-session-key" class="mono hp-badge text-[11px]">session: ---</span>
                     </div>
@@ -1036,7 +1125,7 @@
                                     <h2 class="text-lg font-semibold tracking-tight hp-text">Interactive Bot Playground</h2>
                                     <span id="playground-free-badge" class="mono hp-badge hp-badge-accent text-[10px]">Free Sandbox</span>
                                 </div>
-                                <p class="mt-0.5 text-xs hp-text-muted">Chat naturally to test. No real SOL moves or live WhatsApp messages send. <button type="button" onclick="navigatePage('faq')" class="hp-link-subtle text-xs">Chat guide &rarr;</button></p>
+                                <p class="mt-0.5 text-xs hp-text-muted">Chat naturally to test. No real SOL moves or live WhatsApp messages send. <button type="button" onclick="openFaqTopic('commands', 'faq-bot-commands')" class="hp-link-subtle text-xs">Chat guide &rarr;</button></p>
                             </div>
                         </div>
                         <div class="flex items-center gap-2">
@@ -1090,7 +1179,7 @@
                     <div class="flex flex-wrap items-center justify-between gap-4">
                         <div>
                             <h2 class="text-lg font-semibold tracking-tight hp-text">Wallet &amp; Custody</h2>
-                            <p class="mt-0.5 text-xs hp-text-muted">Choose Option 1 (Easy Wallet) or Option 2 (Pro Wallet). <button type="button" onclick="navigatePage('faq')" class="hp-link-subtle text-xs">Compare modes &rarr;</button></p>
+                            <p class="mt-0.5 text-xs hp-text-muted">Choose Option 1 (Easy Wallet) or Option 2 (Pro Wallet). <button type="button" onclick="openFaqTopic('wallets', 'faq-wallet-modes')" class="hp-link-subtle text-xs">Compare modes &rarr;</button></p>
                         </div>
                         <span id="wallet-identicon" class="hp-identicon h-9 w-9"></span>
                     </div>
@@ -1171,9 +1260,9 @@
                             <div>
                                 <h2 class="text-lg font-semibold tracking-tight hp-text">Deposit &amp; Withdraw</h2>
                                 <p class="mt-0.5 flex flex-wrap items-center gap-3 text-xs hp-text-muted">
-                                    <span>Fund your bot wallet or sweep SOL back to Phantom.</span>
+                                    <span>Fund from your main wallet or Paystack, or withdraw SOL anytime.</span>
                                     <a id="link-transfers-history" href="#transfers-history-section" class="hp-link-subtle text-xs">Transaction History &darr;</a>
-                                    <button type="button" onclick="navigatePage('faq')" class="hp-link-subtle text-xs">Funding Q&amp;A &rarr;</button>
+                                    <button type="button" onclick="openFaqTopic('funding', 'faq-buy-paystack')" class="hp-link-subtle text-xs">Funding Q&amp;A &rarr;</button>
                                 </p>
                             </div>
                             <div class="flex flex-wrap items-center gap-2">
@@ -1184,16 +1273,20 @@
                         </div>
 
                         <div class="grid grid-cols-1 gap-4 md:grid-cols-2 text-xs">
-                            <!-- LEFT CARD: POLLAR-FIRST TABBED DEPOSIT + BIG QR MODAL -->
+                            <!-- LEFT CARD: MAIN WALLET, POLLAR, PAYSTACK NAIRA & TEST SOL -->
                             <div class="hp-subcard p-4 space-y-4">
                                 <div class="flex flex-wrap items-center justify-between gap-2">
                                     <span class="font-semibold hp-text">Add Funds / Deposit</span>
-                                    <span class="text-[11px] hp-text-muted">Pick a funding method</span>
+                                    <span class="text-[11px] hp-text-muted">Pick a funding rail</span>
                                 </div>
 
                                 <div class="hp-dep-tabs" role="tablist" aria-label="Deposit method">
                                     <button type="button" id="tab-dep-wallet" role="tab" aria-selected="true" onclick="switchDepositTab('wallet')"
                                         class="hp-dep-tab hp-dep-tab-active">
+                                        My Wallet
+                                    </button>
+                                    <button type="button" id="tab-dep-pollar" role="tab" aria-selected="false" onclick="switchDepositTab('pollar')"
+                                        class="hp-dep-tab">
                                         Pollar
                                     </button>
                                     <button type="button" id="tab-dep-paystack" role="tab" aria-selected="false" onclick="switchDepositTab('paystack')"
@@ -1206,14 +1299,14 @@
                                     </button>
                                 </div>
 
-                                <!-- TAB 1: POLLAR / QR / EXTERNAL WALLET -->
+                                <!-- TAB 1: SEND FROM MAIN WALLET (PHANTOM / SOLFLARE / EXCHANGE / QR) -->
                                 <div id="panel-dep-wallet" class="space-y-3.5">
                                     <div class="space-y-1.5">
                                         <div class="flex flex-wrap items-center justify-between gap-2">
-                                            <span class="text-[11px] font-medium hp-text-secondary">Bot Deposit Address</span>
+                                            <span class="text-[11px] font-medium hp-text-secondary">Your Solabort Deposit Address</span>
                                             <div class="flex items-center gap-3">
                                                 <button type="button" id="btn-copy-deposit-addr" onclick="copyDepositWallet()" class="hp-link-subtle text-[11px]">Copy Address</button>
-                                                <button type="button" id="btn-generate-deposit-qr" onclick="openDepositQrModal()" class="hp-tx-link text-[11px]">Generate QR Code</button>
+                                                <button type="button" id="btn-generate-deposit-qr" onclick="openDepositQrModal()" class="hp-tx-link text-[11px]">Show QR Code</button>
                                             </div>
                                         </div>
                                         <div id="deposit-wallet-addr" class="mono hp-input px-3 py-2 text-[11px] break-all">
@@ -1221,8 +1314,16 @@
                                         </div>
                                     </div>
 
-                                    <div class="border-t hp-divider pt-3 space-y-2">
-                                        <label for="deposit-wallet-sol" class="block text-[11px] font-medium hp-text-secondary">Fund via Pollar or Wallet</label>
+                                    <div class="border-t hp-divider pt-3 space-y-2.5">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <label for="deposit-wallet-sol" class="text-[11px] font-medium hp-text-secondary">Send from Phantom, Solflare, or Exchange</label>
+                                            <div class="hp-quick-amt-row">
+                                                <button type="button" onclick="setQuickDepositAmount('deposit-wallet-sol', 0.05)" class="hp-quick-amt-pill">0.05</button>
+                                                <button type="button" onclick="setQuickDepositAmount('deposit-wallet-sol', 0.1)" class="hp-quick-amt-pill">0.1</button>
+                                                <button type="button" onclick="setQuickDepositAmount('deposit-wallet-sol', 0.5)" class="hp-quick-amt-pill">0.5</button>
+                                                <button type="button" onclick="setQuickDepositAmount('deposit-wallet-sol', 1)" class="hp-quick-amt-pill">1</button>
+                                            </div>
+                                        </div>
                                         <div class="flex flex-wrap gap-2">
                                             <input id="deposit-wallet-sol" type="number" step="0.05" min="0.001" value="0.1" oninput="updateDepositQrAmount()"
                                                 class="hp-input mono h-9 w-24 px-3 text-xs">
@@ -1230,29 +1331,58 @@
                                                 <option value="SOL" selected>SOL</option>
                                                 <option value="USDC">USDC</option>
                                             </select>
-                                            <button type="button" id="btn-deposit-pollar" onclick="depositWithPollar()"
-                                                class="btn-snap hp-btn-primary h-9 min-w-[120px] flex-1 px-3 text-xs">
-                                                Fund with Pollar
-                                            </button>
-                                        </div>
-                                        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
                                             <button type="button" id="btn-deposit-main-wallet" onclick="depositFromMainWallet()"
-                                                class="btn-snap hp-btn-secondary h-8 px-3 text-[11px]">
-                                                Use Phantom / Solflare
+                                                class="btn-snap hp-btn-primary h-9 min-w-[120px] flex-1 px-3 text-xs">
+                                                Send from Main Wallet
                                             </button>
-                                            <button type="button" id="btn-copy-deposit-uri" onclick="copyDepositSolanaUri()" class="hp-link-subtle text-[11px]">Copy URI</button>
                                         </div>
-                                        <p class="text-[11px] hp-text-muted">Pollar powers gasless SOL/USDC checkout; Phantom and Solflare work too.</p>
+                                        <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                                            <div class="flex flex-wrap items-center gap-2">
+                                                <a id="btn-open-main-wallet-app" href="#" class="btn-snap hp-btn-secondary h-8 px-2.5 text-[11px]">
+                                                    Open Wallet App
+                                                </a>
+                                                <button type="button" id="btn-copy-deposit-uri" onclick="copyDepositSolanaUri()" class="hp-link-subtle text-[11px]">Copy URI</button>
+                                            </div>
+                                            <button type="button" onclick="openFaqTopic('funding', 'faq-main-wallet')" class="hp-link-subtle text-[11px]">How it works &rarr;</button>
+                                        </div>
+                                        <p class="text-[11px] hp-text-muted leading-relaxed">Desktop: connects Phantom, Solflare, or Backpack directly. Mobile/Exchange: copy address above, scan QR, or tap Open Wallet App.</p>
                                     </div>
                                 </div>
 
-                                <!-- TAB 2: BUY SOL WITH NAIRA (PAYSTACK) -->
+                                <!-- TAB 2: GASLESS POLLAR CHECKOUT -->
+                                <div id="panel-dep-pollar" class="hidden space-y-3">
+                                    <p class="text-[11px] hp-text-muted leading-relaxed">Fund with Pollar using Google, Email, or Wallet Standard with gasless checkout.</p>
+                                    <div class="flex flex-wrap gap-2">
+                                        <input id="deposit-pollar-amt" type="number" step="0.05" min="0.001" value="0.1" oninput="syncDepositWalletAmountFromPollar()"
+                                            class="hp-input mono h-9 w-24 px-3 text-xs">
+                                        <select id="deposit-pollar-token-tab" onchange="syncDepositTokenFromPollar()" aria-label="Pollar deposit token" class="hp-input mono h-9 w-24 px-2.5 text-xs">
+                                            <option value="SOL" selected>SOL</option>
+                                            <option value="USDC">USDC</option>
+                                        </select>
+                                        <button type="button" id="btn-deposit-pollar" onclick="depositWithPollar()"
+                                            class="btn-snap hp-btn-primary h-9 min-w-[120px] flex-1 px-3 text-xs">
+                                            Fund with Pollar
+                                        </button>
+                                    </div>
+                                    <p class="text-[11px] hp-text-muted">Prefer sending directly from Phantom, Solflare, or Binance? Switch to the <button type="button" onclick="switchDepositTab('wallet', false)" class="hp-link-subtle text-[11px]">Main Wallet</button> tab.</p>
+                                </div>
+
+                                <!-- TAB 3: BUY SOL WITH NAIRA (PAYSTACK) -->
                                 <div id="panel-dep-paystack" class="hidden space-y-3">
-                                    <p class="text-[11px] hp-text-muted leading-relaxed">Fund with bank transfer, fintech app, or card via Paystack.</p>
+                                    <div class="flex flex-wrap items-center justify-between gap-2">
+                                        <p class="text-[11px] hp-text-muted leading-relaxed">Pay in Naira via OPay, bank transfer, card, or USSD.</p>
+                                        <span id="deposit-paystack-rate-label" class="mono text-[10px] hp-text-muted">Rate: &#8358;93,500 / SOL</span>
+                                    </div>
                                     <div class="space-y-1.5">
-                                        <div class="flex items-center justify-between gap-2">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
                                             <label for="deposit-paystack-sol" class="text-[11px] font-medium hp-text-secondary">Amount to Buy (SOL)</label>
                                             <span id="deposit-paystack-ngn-est" class="mono text-[11px] font-semibold hp-accent-text">&asymp; &#8358;9,350</span>
+                                        </div>
+                                        <div class="hp-quick-amt-row">
+                                            <button type="button" onclick="setQuickDepositAmount('deposit-paystack-sol', 0.05)" class="hp-quick-amt-pill">0.05 SOL</button>
+                                            <button type="button" onclick="setQuickDepositAmount('deposit-paystack-sol', 0.1)" class="hp-quick-amt-pill">0.1 SOL</button>
+                                            <button type="button" onclick="setQuickDepositAmount('deposit-paystack-sol', 0.25)" class="hp-quick-amt-pill">0.25 SOL</button>
+                                            <button type="button" onclick="setQuickDepositAmount('deposit-paystack-sol', 0.5)" class="hp-quick-amt-pill">0.5 SOL</button>
                                         </div>
                                         <div class="flex gap-2">
                                             <input id="deposit-paystack-sol" type="number" step="0.05" min="0.001" value="0.1" oninput="updateDepositNairaEstimate()"
@@ -1263,39 +1393,64 @@
                                             </button>
                                         </div>
                                     </div>
-                                    <p class="text-[11px] hp-text-muted">SOL delivers after payment, or reply <code class="mono">I paid &lt;ref&gt;</code>.</p>
+
+                                    <!-- In-Portal Paystack Verification Box (No WhatsApp Required) -->
+                                    <div id="deposit-paystack-verify-box" class="hidden rounded-lg p-3 space-y-2 hp-alert-info">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <span class="text-[11px] font-semibold">Already paid on Paystack? Verify &amp; credit SOL:</span>
+                                            <button type="button" onclick="clearPendingPaystackDepositRef()" class="hp-link-subtle text-[10px]">Dismiss</button>
+                                        </div>
+                                        <div class="flex gap-2">
+                                            <input id="deposit-paystack-verify-ref" type="text" placeholder="DEP-1-XXXXXXXX"
+                                                class="hp-input mono h-8 min-w-0 flex-1 px-2.5 text-[11px]">
+                                            <button type="button" id="btn-verify-paystack-deposit" onclick="verifyPaystackDeposit()"
+                                                class="btn-snap hp-btn-primary h-8 shrink-0 px-3 text-[11px]">
+                                                Verify &amp; Credit SOL
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] hp-text-muted">
+                                        <span>Already have a <code class="mono">DEP-...</code> ref?</span>
+                                        <button type="button" id="btn-toggle-paystack-verify" onclick="togglePaystackVerifyBox()" class="hp-link-subtle text-[11px]">
+                                            Verify existing payment &rarr;
+                                        </button>
+                                    </div>
                                 </div>
 
-                                <!-- TAB 3: DEVNET SANDBOX TEST SOL FAUCET -->
+                                <!-- TAB 4: DEVNET SANDBOX TEST SOL FAUCET -->
                                 <div id="panel-dep-faucet" class="hidden space-y-3">
                                     <p class="text-[11px] hp-text-muted leading-relaxed">Claim +0.5 free Devnet SOL safely inside sandbox mode.</p>
                                     <button type="button" id="btn-deposit-faucet" onclick="depositDevnetFaucet()"
                                         class="btn-snap hp-btn-primary h-9 w-full px-4 text-xs">
                                         Claim +0.5 Test SOL
                                     </button>
-                                    <div class="flex items-center justify-between gap-2 text-[11px] hp-text-muted">
-                                        <span>RPC rate-limited?</span>
-                                        <a id="link-solana-web-faucet" href="https://faucet.solana.com" target="_blank" rel="noreferrer" class="hp-link-subtle text-[11px]">
-                                            Solana Web Faucet &nearr;
-                                        </a>
+                                    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] hp-text-muted">
+                                        <span>Devnet RPC rate-limited?</span>
+                                        <div class="flex items-center gap-3">
+                                            <button type="button" onclick="copyDepositWallet()" class="hp-link-subtle text-[11px]">Copy Address</button>
+                                            <a id="link-solana-web-faucet" href="https://faucet.solana.com" target="_blank" rel="noreferrer" class="hp-tx-link text-[11px]">
+                                                Solana Web Faucet &nearr;
+                                            </a>
+                                        </div>
                                     </div>
                                 </div>
 
                                 <div id="deposit-result" aria-live="polite" class="hidden border-t hp-divider pt-3 text-[11px] hp-accent-text break-words"></div>
                             </div>
 
-                            <!-- RIGHT CARD: STUDENT-TO-STUDENT P2P & WITHDRAW -->
+                            <!-- RIGHT CARD: P2P TRANSFER & WITHDRAW -->
                             <div class="hp-subcard p-4 space-y-3">
                                 <span class="block font-semibold hp-text">Send SOL (P2P) &amp; Withdraw</span>
                                 <div id="withdraw-mode-banner" class="hp-card p-3 text-[11px] hp-text-secondary">
-                                    Easy Wallet active. Send SOL to any student wallet or withdraw anytime.
+                                    Easy Wallet active. Send SOL to any Solana wallet or withdraw to Phantom anytime.
                                 </div>
                                 <div>
                                     <div class="mb-1 flex items-center justify-between">
                                         <label for="withdraw-dest" class="text-[11px] font-medium hp-text-secondary">Destination Solana Address</label>
                                         <button type="button" id="btn-withdraw-paste" onclick="pasteFromClipboard('withdraw-dest')" class="hp-link-subtle text-[11px]">Paste</button>
                                     </div>
-                                    <input id="withdraw-dest" type="text" autocomplete="off" spellcheck="false" value="" placeholder="Paste student, Pollar, or Phantom address..."
+                                    <input id="withdraw-dest" type="text" autocomplete="off" spellcheck="false" value="" placeholder="Paste Phantom, Solflare, Pollar, or recipient address..."
                                         class="hp-input mono h-9 w-full px-3 text-xs">
                                 </div>
                                 <div class="grid grid-cols-2 gap-2 items-center">
@@ -1315,12 +1470,12 @@
                         </div>
                     </div>
 
-                    <!-- NON-CUSTODIAL (OPTION 2): NO DEPOSIT/WITHDRAW FORMS - ACTIVITY ONLY -->
+                    <!-- NON-CUSTODIAL (OPTION 2): SELF-CUSTODY ACTIVITY -->
                     <div id="transfers-noncustodial-card" class="hidden hp-card p-6 space-y-4">
                         <div class="flex flex-wrap items-center justify-between gap-3">
                             <div>
                                 <h2 class="text-lg font-semibold tracking-tight hp-text">Pro Wallet Activity</h2>
-                                <p class="mt-0.5 text-xs hp-text-muted">Funds stay in your Pollar, Phantom, or Solflare wallet.</p>
+                                <p class="mt-0.5 text-xs hp-text-muted">Your connected Phantom, Solflare, or Pollar wallet is already your Solabort address. <button type="button" onclick="openFaqTopic('funding', 'faq-main-wallet')" class="hp-link-subtle text-xs">Funding Q&amp;A &rarr;</button></p>
                             </div>
                             <div class="flex flex-wrap items-center gap-2">
                                 <span id="nc-sol-balance" class="mono hp-badge hp-badge-accent text-xs">0.0000 SOL</span>
@@ -1329,8 +1484,9 @@
                             </div>
                         </div>
                         <div class="flex flex-wrap items-center justify-between gap-3 border-t hp-divider pt-3 text-xs">
-                            <span class="hp-text-muted">Approve outgoing transfers via Chrome pop-up, Pollar, or Phantom.</span>
+                            <span class="hp-text-muted">No internal transfer needed: fund directly in your main wallet app, or approve transfers via Chrome pop-up or signing links.</span>
                             <div class="flex flex-wrap items-center gap-2">
+                                <button type="button" onclick="copyBoundWallet()" class="btn-snap hp-btn-secondary h-8 px-3 text-[11px]">Copy Address</button>
                                 <a id="nc-explorer-wallet-link" href="https://explorer.solana.com" target="_blank" rel="noreferrer" class="hp-tx-link text-xs">
                                     Solana Explorer &nearr;
                                 </a>
@@ -1370,7 +1526,7 @@
                     <div class="flex flex-wrap items-center justify-between gap-3">
                         <div>
                             <h2 class="text-lg font-semibold tracking-tight hp-text">Do you have a Paystack account?</h2>
-                            <p class="mt-0.5 text-xs hp-text-muted">Select instant API checkout or bank settlement. <button type="button" onclick="navigatePage('faq')" class="hp-link-subtle text-xs">Payout Q&amp;A &rarr;</button></p>
+                            <p class="mt-0.5 text-xs hp-text-muted">Select instant API checkout or bank settlement. <button type="button" onclick="openFaqTopic('payouts', 'faq-payout-modes')" class="hp-link-subtle text-xs">Payout Q&amp;A &rarr;</button></p>
                         </div>
                         <span id="routing-pill-preview" class="mono hp-badge hp-badge-warn">
                             Manual Bank Lock
@@ -1465,19 +1621,35 @@
                         </div>
 
                         <div id="subpanel-platform-t1" class="hidden rounded-lg p-4 space-y-3 text-xs hp-alert-info">
-                            <span class="font-semibold">T+1 Payout Account</span>
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <span class="font-semibold">T+1 Payout Account</span>
+                                <span class="text-[11px] hp-text-muted">Type to search OPay, PalmPay, Kuda, GTBank, or any bank</span>
+                            </div>
                             <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                                <div>
-                                    <label for="opt-payout-bank" class="mb-1 block text-[11px] font-medium hp-text-secondary">Bank / Fintech</label>
-                                    <select id="opt-payout-bank" onchange="onPayoutBankOrAcctInput(true)"
-                                        class="hp-input h-9 w-full px-3 text-xs">
+                                <div class="hp-bank-picker" id="payout-bank-picker">
+                                    <label for="payout-bank-search" class="mb-1 block text-[11px] font-medium hp-text-secondary">Bank / Fintech (Searchable)</label>
+                                    <div class="hp-bank-search-wrap">
+                                        <svg class="hp-bank-search-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z" />
+                                        </svg>
+                                        <input id="payout-bank-search" type="text" autocomplete="off" spellcheck="false"
+                                            role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="payout-bank-listbox"
+                                            placeholder="Search OPay, PalmPay, Kuda, GTB..."
+                                            onfocus="openBankDropdown(true)"
+                                            oninput="onBankSearchInput()"
+                                            onkeydown="onBankSearchKeydown(event)"
+                                            class="hp-input hp-bank-search-input">
+                                        <button type="button" id="btn-clear-bank-search" onclick="clearBankSelection()" aria-label="Clear selected bank" class="hp-bank-clear-btn hidden">&times;</button>
+                                    </div>
+                                    <div id="payout-bank-listbox" role="listbox" aria-label="Nigerian banks and fintechs" class="hp-bank-dropdown hidden"></div>
+                                    <select id="opt-payout-bank" onchange="onPayoutBankOrAcctInput(true)" tabindex="-1" aria-hidden="true" class="sr-only">
                                         <option value="">Select Bank / Fintech...</option>
                                         <option value="OPay" data-code="999992">OPay</option>
                                         <option value="PalmPay" data-code="999991">PalmPay</option>
                                         <option value="Kuda Bank" data-code="50211">Kuda Bank</option>
                                         <option value="Moniepoint MFB" data-code="50515">Moniepoint MFB</option>
-                                        <option value="Access Bank" data-code="044">Access Bank</option>
                                         <option value="GTBank (Guaranty Trust)" data-code="058">GTBank (Guaranty Trust)</option>
+                                        <option value="Access Bank" data-code="044">Access Bank</option>
                                         <option value="Zenith Bank" data-code="057">Zenith Bank</option>
                                         <option value="First Bank of Nigeria" data-code="011">First Bank of Nigeria</option>
                                         <option value="United Bank for Africa (UBA)" data-code="033">United Bank for Africa (UBA)</option>
@@ -1503,6 +1675,17 @@
                                     <input id="opt-payout-acct-name" type="text" placeholder="Auto-resolved or enter name"
                                         class="hp-input h-9 w-full px-3 text-xs">
                                 </div>
+                            </div>
+                            <div id="payout-bank-quick-chips" class="hp-bank-chips" aria-label="Popular Nigerian banks and fintechs">
+                                <button type="button" data-bank-chip="OPay" onclick="pickBankByName('OPay')" class="hp-bank-chip">OPay</button>
+                                <button type="button" data-bank-chip="PalmPay" onclick="pickBankByName('PalmPay')" class="hp-bank-chip">PalmPay</button>
+                                <button type="button" data-bank-chip="Kuda Bank" onclick="pickBankByName('Kuda Bank')" class="hp-bank-chip">Kuda</button>
+                                <button type="button" data-bank-chip="Moniepoint MFB" onclick="pickBankByName('Moniepoint MFB')" class="hp-bank-chip">Moniepoint</button>
+                                <button type="button" data-bank-chip="GTBank (Guaranty Trust)" onclick="pickBankByName('GTBank (Guaranty Trust)')" class="hp-bank-chip">GTBank</button>
+                                <button type="button" data-bank-chip="Access Bank" onclick="pickBankByName('Access Bank')" class="hp-bank-chip">Access</button>
+                                <button type="button" data-bank-chip="Zenith Bank" onclick="pickBankByName('Zenith Bank')" class="hp-bank-chip">Zenith</button>
+                                <button type="button" data-bank-chip="United Bank for Africa (UBA)" onclick="pickBankByName('United Bank for Africa (UBA)')" class="hp-bank-chip">UBA</button>
+                                <button type="button" data-bank-chip="First Bank of Nigeria" onclick="pickBankByName('First Bank of Nigeria')" class="hp-bank-chip">First Bank</button>
                             </div>
                             <p id="nuban-resolve-status" aria-live="polite" class="hidden text-[11px] hp-text-secondary"></p>
                         </div>
@@ -1771,9 +1954,9 @@
                         <div class="flex flex-wrap items-center justify-between gap-3">
                             <div>
                                 <h2 class="text-lg font-semibold tracking-tight hp-text">License &amp; Billing</h2>
-                                <p class="mt-0.5 text-xs hp-text-muted">Student web transfers stay free. Activate a merchant license to run WhatsApp bots.</p>
+                                <p class="mt-0.5 text-xs hp-text-muted">Personal &amp; P2P web transfers stay free. Activate a merchant license to run automated WhatsApp bots.</p>
                             </div>
-                            <span id="license-plan-status-badge" class="mono hp-badge text-[11px]">Free Tier (Student &amp; P2P)</span>
+                            <span id="license-plan-status-badge" class="mono hp-badge text-[11px]">Free Tier (Personal &amp; P2P)</span>
                         </div>
 
                         <div id="license-admin-lifetime-banner" class="hidden rounded-lg px-4 py-3 text-xs hp-alert-accent">
@@ -1980,85 +2163,178 @@
                     <div class="flex flex-wrap items-center justify-between gap-3">
                         <div>
                             <h2 class="text-xl font-semibold tracking-tight hp-text">Help &amp; Q&amp;A</h2>
-                            <p class="mt-0.5 text-xs hp-text-muted">Guides for wallets, Paystack vs Bank payouts, WhatsApp chat, and troubleshooting.</p>
+                            <p class="mt-0.5 text-xs hp-text-muted">Step-by-step guides with direct links to every tool in Solabort.</p>
                         </div>
                     </div>
 
-                    <div class="hp-card p-4 flex flex-wrap items-center gap-3">
-                        <input id="faq-search" type="search" oninput="filterFaqItems()" placeholder="Search questions (e.g. Option 1, Paystack, faucet, confirm order, password)..."
-                            class="hp-input h-9 min-w-0 flex-1 px-3 text-xs">
+                    <div class="hp-card p-4 space-y-3">
+                        <input id="faq-search" type="search" oninput="filterFaqItems()" placeholder="Search questions (e.g. Paystack, buy SOL, Phantom, main wallet, OPay, bank search, faucet, pairing)..."
+                            class="hp-input h-9 w-full px-3 text-xs">
                         <div class="flex flex-wrap gap-1.5 text-[11px]">
-                            <button type="button" onclick="setFaqCategory('all', this)" class="faq-cat-btn btn-snap hp-btn-primary h-8 px-2.5 text-[11px]">All</button>
-                            <button type="button" onclick="setFaqCategory('wallets', this)" class="faq-cat-btn btn-snap hp-btn-secondary h-8 px-2.5 text-[11px]">Wallets</button>
-                            <button type="button" onclick="setFaqCategory('payouts', this)" class="faq-cat-btn btn-snap hp-btn-secondary h-8 px-2.5 text-[11px]">Payouts</button>
-                            <button type="button" onclick="setFaqCategory('commands', this)" class="faq-cat-btn btn-snap hp-btn-secondary h-8 px-2.5 text-[11px]">Bot Commands</button>
-                            <button type="button" onclick="setFaqCategory('account', this)" class="faq-cat-btn btn-snap hp-btn-secondary h-8 px-2.5 text-[11px]">Account</button>
+                            <button type="button" data-faq-filter="all" onclick="setFaqCategory('all', this)" class="faq-cat-btn btn-snap hp-btn-primary h-8 px-2.5 text-[11px]">All</button>
+                            <button type="button" data-faq-filter="funding" onclick="setFaqCategory('funding', this)" class="faq-cat-btn btn-snap hp-btn-secondary h-8 px-2.5 text-[11px]">Funding &amp; Paystack</button>
+                            <button type="button" data-faq-filter="wallets" onclick="setFaqCategory('wallets', this)" class="faq-cat-btn btn-snap hp-btn-secondary h-8 px-2.5 text-[11px]">Wallets</button>
+                            <button type="button" data-faq-filter="payouts" onclick="setFaqCategory('payouts', this)" class="faq-cat-btn btn-snap hp-btn-secondary h-8 px-2.5 text-[11px]">Payouts &amp; Banks</button>
+                            <button type="button" data-faq-filter="commands" onclick="setFaqCategory('commands', this)" class="faq-cat-btn btn-snap hp-btn-secondary h-8 px-2.5 text-[11px]">WhatsApp &amp; Commands</button>
+                            <button type="button" data-faq-filter="account" onclick="setFaqCategory('account', this)" class="faq-cat-btn btn-snap hp-btn-secondary h-8 px-2.5 text-[11px]">Account &amp; Ranks</button>
                         </div>
                     </div>
 
                     <div id="faq-list" class="hp-card px-5 py-1 text-xs">
-                        <details class="hp-faq-item py-4" data-faq-cat="wallets" open>
+                        <details id="faq-buy-paystack" class="hp-faq-item py-4" data-faq-cat="funding" open>
+                            <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
+                                <span>How do I buy SOL with Naira using Paystack?</span>
+                                <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+                            </summary>
+                            <div class="mt-2 space-y-2 hp-text-secondary leading-relaxed">
+                                <p><strong>1. From the Web Portal:</strong> Go to <strong>Deposit &amp; Withdraw &rarr; Buy Naira</strong>, pick or type the SOL amount (e.g. <code class="mono">0.1</code> SOL), and click <strong>Buy SOL via Paystack</strong>. Paystack opens a checkout where you can pay with OPay, Bank Transfer, Card, or USSD.</p>
+                                <p><strong>2. Instant Verification &amp; Credit:</strong> After checkout, Paystack redirects you back to Transfers and automatically verifies your <code class="mono">DEP-...</code> reference, or you can click <strong>Verify &amp; Credit SOL</strong> right inside the Buy Naira tab. Once verified, Solabort's treasury wallet delivers the SOL straight to your bound Solana address.</p>
+                                <p><strong>3. From WhatsApp Chat:</strong> Type <code class="mono">Buy 0.1 SOL</code> to receive a Paystack link, pay, and reply <code class="mono">I paid &lt;ref&gt;</code> (works for both <code class="mono">sol_buy_...</code> and <code class="mono">DEP-...</code> references).</p>
+                            </div>
+                            <div class="hp-faq-refs">
+                                <button type="button" onclick="navigatePage('transfers'); switchDepositTab('paystack', false);" class="hp-faq-ref-chip">Open Buy Naira Tab &rarr;</button>
+                                <button type="button" onclick="openFaqTopic('funding', 'faq-main-wallet')" class="hp-faq-ref-chip">See also: Fund from Main Wallet &rarr;</button>
+                            </div>
+                        </details>
+
+                        <details id="faq-main-wallet" class="hp-faq-item py-4" data-faq-cat="funding">
+                            <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
+                                <span>How do I send SOL or USDC from my main wallet (Phantom, Solflare, or Binance) to my Solabort wallet?</span>
+                                <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+                            </summary>
+                            <div class="mt-2 space-y-2 hp-text-secondary leading-relaxed">
+                                <p>Your Solabort Easy Wallet has a standard Solana public address, so you can top it up directly from any personal wallet or crypto exchange:</p>
+                                <p><strong>Desktop (Phantom / Solflare / Backpack):</strong> Open <strong>Deposit &amp; Withdraw &rarr; Main Wallet</strong>, enter your amount, and click <strong>Send from Main Wallet</strong>. Approve the prompt in your wallet extension and your Solabort balance refreshes automatically.</p>
+                                <p><strong>Mobile or Exchanges (Binance / Bybit / OKX / Trust Wallet):</strong> Tap <strong>Copy Address</strong> or <strong>Show QR Code</strong> in the Main Wallet tab, or tap <strong>Open Wallet App</strong> to launch a pre-filled Solana Pay transfer. Make sure you send on the same Solana network (Devnet in sandbox mode, Mainnet in live mode).</p>
+                                <p><strong>Using Pro Wallet (Option 2)?</strong> Your main Phantom/Solflare wallet is already your Solabort address, so no separate deposit transfer is needed.</p>
+                            </div>
+                            <div class="hp-faq-refs">
+                                <button type="button" onclick="navigatePage('transfers'); switchDepositTab('wallet', false);" class="hp-faq-ref-chip">Open Main Wallet Deposit &rarr;</button>
+                                <button type="button" onclick="openFaqTopic('wallets', 'faq-wallet-modes')" class="hp-faq-ref-chip">Compare Easy vs Pro Wallet &rarr;</button>
+                            </div>
+                        </details>
+
+                        <details id="faq-faucet" class="hp-faq-item py-4" data-faq-cat="funding">
+                            <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
+                                <span>What should I do if the Devnet Test SOL Faucet says rate-limited?</span>
+                                <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+                            </summary>
+                            <p class="mt-2 hp-text-secondary leading-relaxed">
+                                Public Solana Devnet RPC nodes enforce strict per-minute airdrop caps. If the in-app <strong>Claim +0.5 Test SOL</strong> button hits a rate limit, tap <strong>Copy Address</strong> inside the Test SOL tab, open <a href="https://faucet.solana.com" target="_blank" rel="noreferrer" class="hp-tx-link">faucet.solana.com &nearr;</a>, paste your Solabort address, and click <strong>Refresh</strong> back in Solabort. You can also transfer Devnet SOL from your Phantom wallet set to Devnet.
+                            </p>
+                            <div class="hp-faq-refs">
+                                <button type="button" onclick="navigatePage('transfers'); switchDepositTab('faucet', false);" class="hp-faq-ref-chip">Open Test SOL Tab &rarr;</button>
+                            </div>
+                        </details>
+
+                        <details id="faq-wallet-modes" class="hp-faq-item py-4" data-faq-cat="wallets">
                             <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
                                 <span>What is the difference between Option 1 (Easy Wallet) and Option 2 (Pro Wallet)?</span>
                                 <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
                             </summary>
                             <p class="mt-2 hp-text-secondary leading-relaxed">
-                                <strong>Option 1 (Easy Wallet)</strong> stores a Fernet-encrypted Solana keypair on the server so WhatsApp bot commands (<code class="mono">!send</code>, <code class="mono">!bounty</code>, automated checkout) sign immediately. You can withdraw or sweep 100% of SOL to Phantom anytime. <strong>Option 2 (Pro Wallet)</strong> stores zero private keys; you approve transactions manually in Phantom or Solflare. Switching from Option 1 to Option 2 and back preserves your original Easy Wallet automatically unless you check regenerate.
+                                <strong>Option 1 (Easy Wallet)</strong> stores a Fernet-encrypted Solana keypair on the server so WhatsApp commands (<code class="mono">!send</code>, <code class="mono">!bounty</code>, automated checkout) sign immediately. You can withdraw or sweep 100% of SOL to Phantom anytime. <strong>Option 2 (Pro Wallet)</strong> stores zero private keys; you approve transactions manually in Phantom, Solflare, or Pollar via signing links or Chrome push alerts. Switching from Option 1 to Option 2 and back preserves your original Easy Wallet unless you explicitly check regenerate.
+                            </p>
+                            <div class="hp-faq-refs">
+                                <button type="button" onclick="navigatePage('wallet')" class="hp-faq-ref-chip">Open Wallet &amp; Custody &rarr;</button>
+                                <button type="button" onclick="openFaqTopic('wallets', 'faq-security')" class="hp-faq-ref-chip">Security &amp; Seed Safety &rarr;</button>
+                            </div>
+                        </details>
+
+                        <details id="faq-security" class="hp-faq-item py-4" data-faq-cat="wallets">
+                            <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
+                                <span>Should I ever paste my seed phrase or private key into Solabort or WhatsApp?</span>
+                                <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+                            </summary>
+                            <p class="mt-2 hp-text-secondary leading-relaxed">
+                                <strong>Never.</strong> Solabort only ever accepts your 32-44 character Base58 <strong>public wallet address</strong> and actively blocks messages or inputs that resemble 12/24-word recovery phrases or secret key arrays. Even when funding from Phantom or signing in Pro Wallet mode, your private keys stay inside your own wallet app.
                             </p>
                         </details>
 
-                        <details class="hp-faq-item py-4" data-faq-cat="payouts">
+                        <details id="faq-payout-modes" class="hp-faq-item py-4" data-faq-cat="payouts">
                             <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
                                 <span>How do Direct Paystack, Solabort T+1 Hold, and Manual Bank Transfer Lock compare?</span>
                                 <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
                             </summary>
                             <p class="mt-2 hp-text-secondary leading-relaxed">
-                                <strong>Direct Paystack Key:</strong> Buyers check out via your own <code class="mono">sk_test_</code> / <code class="mono">sk_live_</code> key with instant automated SOL release. <strong>Solabort T+1 Hold:</strong> Buyers pay via Solabort's Paystack API; proceeds are held for 1 business day (T+1) and disbursed to your verified NUBAN bank/fintech account. <strong>Manual Bank Lock:</strong> Buyers transfer directly to you; SOL remains strictly locked against fake screenshots until you reply <code class="mono">Confirm order &lt;id&gt;</code>.
+                                <strong>Direct Paystack Key:</strong> Buyers check out via your own <code class="mono">sk_test_</code> / <code class="mono">sk_live_</code> key with instant automated SOL release and direct Paystack payouts. <strong>Solabort T+1 Hold:</strong> Buyers pay via Solabort's Paystack API; proceeds are held for 1 business day (T+1) and disbursed to your verified NUBAN bank or fintech account (OPay, PalmPay, Kuda, Moniepoint, GTBank, Access, etc.). <strong>Manual Bank Lock:</strong> Buyers transfer directly to your bank; SOL remains strictly locked against fake screenshots until you reply <code class="mono">Confirm order &lt;id&gt;</code>.
                             </p>
+                            <div class="hp-faq-refs">
+                                <button type="button" onclick="navigatePage('paystack')" class="hp-faq-ref-chip">Open Paystack &amp; Bank &rarr;</button>
+                                <button type="button" onclick="openFaqTopic('payouts', 'faq-bank-search')" class="hp-faq-ref-chip">How to Find OPay / Any Bank &rarr;</button>
+                            </div>
                         </details>
 
-                        <details class="hp-faq-item py-4" data-faq-cat="commands">
+                        <details id="faq-bank-search" class="hp-faq-item py-4" data-faq-cat="payouts">
+                            <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
+                                <span>How do I quickly find OPay, PalmPay, Kuda, or my bank for T+1 payouts?</span>
+                                <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+                            </summary>
+                            <p class="mt-2 hp-text-secondary leading-relaxed">
+                                Open <strong>Paystack &amp; Bank &rarr; No: Use Bank Options &rarr; Category B: Solabort T+1</strong>. Tap any popular quick-pick chip (<strong>OPay</strong>, <strong>PalmPay</strong>, <strong>Kuda</strong>, <strong>Moniepoint</strong>, <strong>GTBank</strong>, <strong>Access</strong>, <strong>Zenith</strong>, <strong>UBA</strong>, <strong>First Bank</strong>) or type into the <strong>Bank / Fintech (Searchable)</strong> field to filter all 200+ Nigerian banks and MFBs instantly by name, shorthand (e.g. <code class="mono">gtb</code>, <code class="mono">fbn</code>), or bank code. Enter your 10-digit NUBAN (11-digit OPay/PalmPay phone numbers starting with <code class="mono">0</code> auto-trim to 10 digits) and click <strong>Verify</strong>.
+                            </p>
+                            <div class="hp-faq-refs">
+                                <button type="button" onclick="navigatePage('paystack'); switchPaystackMode(false, false); selectNoPaystackCategory('platform_paystack_t1', false);" class="hp-faq-ref-chip">Open Searchable Bank Picker &rarr;</button>
+                            </div>
+                        </details>
+
+                        <details id="faq-whatsapp-pairing" class="hp-faq-item py-4" data-faq-cat="commands">
+                            <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
+                                <span>How do I pair WhatsApp on my phone (8-Digit Code) vs laptop (QR Code)?</span>
+                                <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+                            </summary>
+                            <div class="mt-2 space-y-1.5 hp-text-secondary leading-relaxed">
+                                <p><strong>Single Phone (No Camera Needed):</strong> Open <strong>WhatsApp QR &rarr; Mobile (8-Digit Code)</strong>, enter your WhatsApp line, tap <strong>Get 8-Digit Code</strong>, then open WhatsApp &rarr; Linked Devices &rarr; Link a Device &rarr; Link with phone number instead and type the 8-digit code.</p>
+                                <p><strong>Laptop / Desktop:</strong> Switch to <strong>Desktop (QR Code)</strong>, click <strong>Launch &amp; Generate QR</strong>, and scan with WhatsApp Linked Devices. Your personal unread notifications stay untouched via Solabort Cloud Bridge.</p>
+                            </div>
+                            <div class="hp-faq-refs">
+                                <button type="button" onclick="navigatePage('whatsapp')" class="hp-faq-ref-chip">Open WhatsApp QR Console &rarr;</button>
+                            </div>
+                        </details>
+
+                        <details id="faq-bot-commands" class="hp-faq-item py-4" data-faq-cat="commands">
                             <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
                                 <span>Which WhatsApp Bot commands &amp; natural English phrases are supported?</span>
                                 <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
                             </summary>
                             <div class="mt-2 space-y-1.5 hp-text-secondary leading-relaxed">
-                                <p><code class="mono hp-text">!help</code>, <code class="mono hp-text">!wallet</code>, <code class="mono hp-text">!balance</code>, <code class="mono hp-text">!stock</code>: Check setup, wallet balance, and available SOL inventory.</p>
-                                <p><code class="mono hp-text">!buy 0.1</code>, <code class="mono hp-text">!orders</code>, <code class="mono hp-text">!confirm &lt;id&gt;</code>, <code class="mono hp-text">!cancel &lt;id&gt;</code>: Create and settle merchant/P2P SOL orders.</p>
-                                <p><code class="mono hp-text">!send 0.1 @user</code>, <code class="mono hp-text">!usdc 5 @friend</code>, <code class="mono hp-text">pay 2 USDC to @friend</code>: Send SOL or Devnet USDC instantly.</p>
-                                <p><code class="mono hp-text">!bounty 0.1 task</code>, <code class="mono hp-text">!done &lt;id&gt;</code>, <code class="mono hp-text">!withdraw &lt;amt&gt; &lt;addr&gt;</code>: Escrow bounties and Phantom withdrawals.</p>
+                                <p><code class="mono hp-text">!help</code>, <code class="mono hp-text">!wallet</code>, <code class="mono hp-text">!balance</code>, <code class="mono hp-text">!stock</code> (or "Check my balance", "Check stock"): Inspect wallet address, balances, and available SOL inventory.</p>
+                                <p><code class="mono hp-text">!buy 0.1</code>, <code class="mono hp-text">!paid &lt;ref&gt;</code>, <code class="mono hp-text">!orders</code>, <code class="mono hp-text">!confirm &lt;id&gt;</code>, <code class="mono hp-text">!cancel &lt;id&gt;</code>: Create, verify, and settle SOL orders (supports both <code class="mono">sol_buy_...</code> and <code class="mono">DEP-...</code>).</p>
+                                <p><code class="mono hp-text">!send 0.1 @user</code>, <code class="mono hp-text">!usdc 5 @friend</code>, <code class="mono hp-text">pay 2 USDC to @friend</code>: Send SOL or USDC directly inside chat.</p>
+                                <p><code class="mono hp-text">!bounty 0.1 task</code>, <code class="mono hp-text">!done &lt;id&gt;</code>, <code class="mono hp-text">!withdraw &lt;amt&gt; &lt;addr&gt;</code>: Escrow bounties and external wallet withdrawals.</p>
+                            </div>
+                            <div class="hp-faq-refs">
+                                <button type="button" onclick="navigatePage('playground')" class="hp-faq-ref-chip">Try in Bot Playground &rarr;</button>
                             </div>
                         </details>
 
-                        <details class="hp-faq-item py-4" data-faq-cat="wallets">
-                            <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
-                                <span>What should I do if the Devnet Faucet fails or says rate-limited?</span>
-                                <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
-                            </summary>
-                            <p class="mt-2 hp-text-secondary leading-relaxed">
-                                Public Solana Devnet RPC nodes enforce strict per-minute airdrop limits. If Devnet rate-limits the in-app button, copy your bound wallet address from Overview or Deposit &amp; Withdraw and paste it into <code class="mono">https://faucet.solana.com</code> for instant free test SOL.
-                            </p>
-                        </details>
-
-                        <details class="hp-faq-item py-4" data-faq-cat="account">
+                        <details id="faq-password-reset" class="hp-faq-item py-4" data-faq-cat="account">
                             <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
                                 <span>How do I reset my password if I forgot my Current Password?</span>
                                 <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
                             </summary>
                             <p class="mt-2 hp-text-secondary leading-relaxed">
-                                Open <button type="button" onclick="navigatePage('account')" class="hp-link-subtle font-semibold">Account Settings</button> and click <strong>Forgot current password?</strong> next to Current Password to request a 6-digit recovery code and set a new password without signing out (or use Forgot password on Sign In).
+                                Open <strong>Account Settings</strong> and click <strong>Forgot current password?</strong> next to Current Password to request a 6-digit recovery code and set a new password without signing out (or use <strong>Forgot password?</strong> inside the Sign In modal).
                             </p>
+                            <div class="hp-faq-refs">
+                                <button type="button" onclick="navigatePage('account')" class="hp-faq-ref-chip">Open Account Settings &rarr;</button>
+                            </div>
                         </details>
 
-                        <details class="hp-faq-item py-4" data-faq-cat="account">
+                        <details id="faq-launch-ranks" class="hp-faq-item py-4" data-faq-cat="account">
                             <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
                                 <span>How do Shop Readiness (0-100) and Launch Checklist unlock Merchant Ranks?</span>
                                 <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
                             </summary>
                             <p class="mt-2 hp-text-secondary leading-relaxed">
-                                Complete all four 25% Launch Checklist steps (Activate License, Pick Routing, Customize Shop &amp; Test Playground, Connect WhatsApp) to reach 100%, automatically graduating your Overview card into live Merchant Ranks (Starter 1-9, Verified Trader 10-49, Power Merchant 50+ orders) and achievement badges.
+                                Complete all four 25% Launch Checklist milestones (Activate Merchant License, Pick How You Get Paid on Paystack &amp; Bank, Set Shop Name/Rate &amp; Test Bot Playground, and Connect WhatsApp) to hit 100%. Your Overview card automatically graduates into live Merchant Ranks (Starter 1-9, Verified Trader 10-49, Power Merchant 50+ completed orders) and achievement badges.
                             </p>
+                            <div class="hp-faq-refs">
+                                <button type="button" onclick="navigatePage('overview')" class="hp-faq-ref-chip">View Overview &amp; Checklist &rarr;</button>
+                                <button type="button" onclick="navigatePage('license')" class="hp-faq-ref-chip">View License &amp; Billing &rarr;</button>
+                            </div>
                         </details>
+
                         <div id="faq-empty-state" class="hidden py-8 text-center text-xs hp-text-muted">
                             No matching questions found. Try another keyword or switch back to All.
                         </div>

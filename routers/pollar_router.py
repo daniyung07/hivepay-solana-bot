@@ -181,16 +181,14 @@ async def api_pollar_prepare_direct_tx(tx_id: str, request: Request):
         except solana_engine.SolanaEngineError as err:
             raise HTTPException(status_code=400, detail=str(err))
 
+    usdc_mint = getattr(_cfg, "SOLANA_USDC_MINT", "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU")
     pay_url = solana_engine.build_solana_pay_url(
         recipient_pubkey_str=recipient,
-        amount_sol=amt if tok == "SOL" else None,
+        amount_sol=amt,
+        spl_token=usdc_mint if tok == "USDC" else None,
         label="Solabort Checkout",
         message=memo,
     )
-    if tok == "USDC":
-        usdc_mint = getattr(_cfg, "SOLANA_USDC_MINT", "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU")
-        sep = "&" if "?" in pay_url else "?"
-        pay_url = f"{pay_url}{sep}amount={amt:g}&spl-token={usdc_mint}"
     return {
         "success": True,
         "token": tok,

@@ -53,12 +53,20 @@ export async function saveConnectedWallet(params: {
   pollarUserId: string;
   solanaAddress: string;
   walletType: string;
+  connectToken?: string;
 }): Promise<{ source: 'supabase' | 'api'; user: PortalUserRecord }> {
   const cleanPhone = normalizePhoneValue(params.whatsappNumber);
   const validTypes = new Set(['pollar_managed', 'external']);
   const safeWalletType = validTypes.has(params.walletType) ? params.walletType : 'pollar_managed';
   const nowIso = new Date().toISOString();
   const supabase = getSupabaseClient();
+  const apiPayload = {
+    phone: cleanPhone,
+    pollar_user_id: params.pollarUserId,
+    solana_address: params.solanaAddress,
+    wallet_type: safeWalletType,
+    ...(params.connectToken ? { connect_token: params.connectToken } : {}),
+  };
 
   if (supabase) {
     const { data, error } = await supabase
@@ -78,23 +86,13 @@ export async function saveConnectedWallet(params: {
 
     if (!error && data) {
       // Best-effort secondary sync to bot fallback API when reachable locally
-      tryFallbackApi('/api/pollar/connect', {
-        phone: cleanPhone,
-        pollar_user_id: params.pollarUserId,
-        solana_address: params.solanaAddress,
-        wallet_type: safeWalletType,
-      }).catch(() => undefined);
+      tryFallbackApi('/api/pollar/connect', apiPayload).catch(() => undefined);
 
       return { source: 'supabase', user: data as PortalUserRecord };
     }
     if (error) {
       // Try bot API fallback before bubbling Supabase error
-      const apiRes = await tryFallbackApi('/api/pollar/connect', {
-        phone: cleanPhone,
-        pollar_user_id: params.pollarUserId,
-        solana_address: params.solanaAddress,
-        wallet_type: safeWalletType,
-      }).catch(() => null);
+      const apiRes = await tryFallbackApi('/api/pollar/connect', apiPayload).catch(() => null);
       if (apiRes?.user) {
         return { source: 'api', user: apiRes.user as PortalUserRecord };
       }
@@ -102,12 +100,7 @@ export async function saveConnectedWallet(params: {
     }
   }
 
-  const apiRes = await tryFallbackApi('/api/pollar/connect', {
-    phone: cleanPhone,
-    pollar_user_id: params.pollarUserId,
-    solana_address: params.solanaAddress,
-    wallet_type: safeWalletType,
-  });
+  const apiRes = await tryFallbackApi('/api/pollar/connect', apiPayload);
   if (!apiRes?.user) {
     throw new Error('Could not save wallet: configure Supabase or ensure bot API is reachable.');
   }
@@ -129,7 +122,9 @@ export async function fetchPaymentIntent(txId: string): Promise<PortalTransactio
     }
   }
 
-  const res = await fetch(buildBotApiUrl(`/api/pollar/tx/${encodeURIComponent(cleanId)}`));
+  const res = await fetch(buildBotApiUrl(`/api/pollar/tx/${encodeURIComponent(cleanId)}`), {
+    credentials: 'same-origin',
+  });
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({}));
     throw new Error(errBody.detail || `Payment intent not found (${res.status}).`);
@@ -188,6 +183,7 @@ export async function prepareDirectPollarTx(txId: string, senderPubkey = '') {
 async function tryFallbackApi(path: string, body: Record<string, unknown>) {
   const res = await fetch(buildBotApiUrl(path), {
     method: 'POST',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });

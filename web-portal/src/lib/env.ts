@@ -3,6 +3,7 @@ export interface RuntimeEnv {
   VITE_SUPABASE_URL?: string;
   VITE_SUPABASE_PUBLISHABLE_KEY?: string;
   VITE_SOLANA_USDC_MINT?: string;
+  VITE_SOLANA_CLUSTER?: string;
   VITE_BOT_API_URL?: string;
 }
 
@@ -37,6 +38,7 @@ export function getPortalConfig() {
     supabaseUrl: pickEnv('VITE_SUPABASE_URL', ''),
     supabasePublishableKey: pickEnv('VITE_SUPABASE_PUBLISHABLE_KEY', ''),
     usdcMint: pickEnv('VITE_SOLANA_USDC_MINT', DEFAULT_DEVNET_USDC_MINT),
+    cluster: pickEnv('VITE_SOLANA_CLUSTER', 'devnet').toLowerCase(),
     botApiUrl: pickEnv('VITE_BOT_API_URL', '').replace(/\/+$/, ''),
   };
 }

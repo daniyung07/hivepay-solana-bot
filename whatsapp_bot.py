@@ -769,8 +769,7 @@ class SolanaWhatsAppBot:
 
         digits = _re.sub(r"\D", "", query)
         if digits and not any(ch.isalpha() for ch in query) and len(digits) >= 7:
-            if self.open_chat(digits):
-                return True
+            query = digits
 
         search_xpaths = (
             "//div[@contenteditable='true'][@data-tab='3']",

@@ -304,7 +304,7 @@ def _render_sign_not_found_html(tx_id: str) -> str:
 
 
 def _render_sign_page_html(tx: Dict[str, Any]) -> str:
-    """Render mobile-friendly Tailwind signing page for a non-custodial transaction."""
+    """Render mobile-friendly self-custody signing page matching Solabort DESIGN.md."""
     tx_id = tx["id"]
     sender_handle = tx.get("sender_handle", "")
     sender_pubkey = tx.get("sender_pubkey", "")
@@ -319,12 +319,12 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
     confirmed_sig = tx.get("confirmed_tx_sig") or ""
     cluster = (os.getenv("SOLANA_CLUSTER", SOLANA_CLUSTER) or "devnet").strip().lower()
 
-    status_classes = {
-        "AWAITING_SIGNATURE": "bg-amber-950/60 text-amber-300 border-amber-700/60",
-        "CONFIRMED": "bg-emerald-950/60 text-emerald-300 border-emerald-700/60",
-        "CANCELLED": "bg-rose-950/60 text-rose-300 border-rose-700/60",
-        "EXPIRED": "bg-slate-800 text-slate-300 border-slate-700",
-    }.get(status, "bg-slate-800 text-slate-300 border-slate-700")
+    status_badge_class = {
+        "AWAITING_SIGNATURE": "hp-badge hp-badge-warn",
+        "CONFIRMED": "hp-badge hp-badge-accent",
+        "CANCELLED": "hp-badge hp-badge-danger",
+        "EXPIRED": "hp-badge",
+    }.get(status, "hp-badge")
 
     confirmed_explorer = (
         solana_engine.build_tx_explorer_url(confirmed_sig) if confirmed_sig else ""
@@ -347,18 +347,18 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
     memo_block = ""
     if memo:
         memo_block = (
-            f'<div class="col-span-2 bg-slate-950/70 border border-slate-800/80 rounded-xl p-3">'
-            f'<span class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">Memo / Task</span>'
-            f'<div class="text-xs text-slate-200 mt-1 break-words">{e_memo}</div></div>'
+            f'<div class="md:col-span-2 hp-subcard p-3">'
+            f'<div class="text-[11px] font-medium hp-text-muted">Memo / Note</div>'
+            f'<div class="mt-1 text-xs hp-text break-words">{e_memo}</div></div>'
         )
 
     confirmed_banner = ""
     if status == "CONFIRMED" and confirmed_sig:
         confirmed_banner = (
-            f'<div id="confirmed-banner" class="bg-emerald-950/40 border border-emerald-700/60 rounded-xl p-4 space-y-2">'
-            f'<div class="text-xs font-bold text-emerald-300 flex items-center gap-2">✅ Transaction Confirmed On-Chain</div>'
-            f'<div class="text-[11px] font-mono text-slate-300 break-all">Signature: {e_confirmed_sig}</div>'
-            f'<a href="{e_confirmed_explorer}" target="_blank" class="inline-block text-xs text-emerald-400 hover:underline font-semibold">🔎 View on Solana Explorer →</a>'
+            f'<div id="confirmed-banner" class="rounded-lg p-4 space-y-2 hp-alert-accent">'
+            f'<div class="text-xs font-semibold">Transaction Confirmed On-Chain</div>'
+            f'<div class="mono text-[11px] break-all">Signature: {e_confirmed_sig}</div>'
+            f'<a href="{e_confirmed_explorer}" target="_blank" rel="noreferrer" class="hp-tx-link text-xs">View on Solana Explorer &rarr;</a>'
             f'</div>'
         )
 
@@ -368,102 +368,124 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Sign Solana Transaction {e_tx_id} - Solabort</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.ico">
+    <script>
+        (function () {{
+            try {{
+                var saved = localStorage.getItem('hivepay_theme');
+                var useLight = saved ? saved === 'light' : false;
+                document.documentElement.classList.add(useLight ? 'light' : 'dark');
+            }} catch (e) {{
+                document.documentElement.classList.add('dark');
+            }}
+        }})();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/tailwind.min.css?v=4.5">
+    <link rel="stylesheet" href="/static/portal.css?v=4.7">
     <script src="https://unpkg.com/@solana/web3.js@1.95.8/lib/index.iife.min.js"></script>
 </head>
-<body class="min-h-screen bg-[#020617] text-slate-100 flex flex-col items-center p-4 md:p-8">
-    <div class="w-full max-w-2xl space-y-5">
-        <!-- Header -->
-        <header class="flex items-center justify-between border-b border-slate-800/80 pb-4">
-            <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center text-lg">✍️</div>
-                <div>
-                    <h1 class="text-lg font-bold text-white tracking-tight">Solabort Self-Custody Signer</h1>
-                    <p class="text-[11px] uppercase tracking-widest text-slate-400 font-semibold">Non-Custodial Transaction Approval</p>
+<body class="min-h-screen antialiased flex flex-col items-center p-4 sm:p-6">
+    <div class="w-full hp-sign-shell space-y-5">
+        <header class="flex flex-wrap items-center justify-between gap-3 border-b hp-divider pb-4">
+            <div class="flex items-center gap-3 min-w-0">
+                <svg class="h-8 w-8 shrink-0" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+                    <rect width="28" height="28" rx="7" fill="#047857" />
+                    <path d="M19.5 8.5H12.2C10.16 8.5 8.5 10.16 8.5 12.2C8.5 14.24 10.16 15.9 12.2 15.9H15.8C16.85 15.9 17.7 16.75 17.7 17.8C17.7 18.85 16.85 19.7 15.8 19.7H8.5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+                    <circle cx="19.5" cy="8.5" r="1.4" fill="#a7f3d0" />
+                </svg>
+                <div class="min-w-0">
+                    <h1 class="text-base font-semibold tracking-tight hp-text">Solabort Self-Custody Signer</h1>
+                    <p class="text-xs hp-text-muted">Non-custodial transaction approval</p>
                 </div>
             </div>
-            <div class="flex items-center gap-2">
-                <span class="px-2.5 py-1 rounded-full text-[10px] font-mono font-bold uppercase bg-indigo-950/60 text-indigo-300 border border-indigo-700/60">{e_cluster}</span>
-                <span id="tx-status-badge" class="px-2.5 py-1 rounded-full text-[10px] font-mono font-bold uppercase border {status_classes}">{e_status}</span>
+            <div class="flex items-center gap-2 shrink-0">
+                <span class="mono hp-badge hp-badge-info text-[10px]">{e_cluster}</span>
+                <span id="tx-status-badge" class="mono text-[10px] {status_badge_class}">{e_status}</span>
             </div>
         </header>
 
         {confirmed_banner}
 
-        <!-- Transfer Details Card -->
-        <section class="bg-slate-900/75 border border-slate-800 rounded-2xl p-5 space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
+        <section class="hp-card p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b hp-divider pb-3">
                 <div>
-                    <span class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Amount to Sign</span>
-                    <div class="text-3xl font-extrabold text-emerald-400 tracking-tight">{amount_sol:g} SOL</div>
+                    <div class="text-xs font-medium hp-text-muted">Amount to approve</div>
+                    <div class="mono tabular-nums text-3xl font-bold tracking-tight hp-accent-text">{amount_sol:g} SOL</div>
                 </div>
                 <div class="text-right">
-                    <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold bg-slate-800 text-slate-200 border border-slate-700">{e_tx_type}</span>
-                    <div class="text-[11px] font-mono text-slate-400 mt-1.5">ID: {e_tx_id}</div>
+                    <span class="mono hp-badge text-xs">{e_tx_type}</span>
+                    <div class="mono text-[11px] hp-text-muted mt-1">ID: {e_tx_id}</div>
                 </div>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div class="bg-slate-950/70 border border-slate-800/80 rounded-xl p-3">
-                    <span class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">From ({e_sender_handle})</span>
-                    <div class="text-xs font-mono text-slate-200 break-all mt-1">{e_sender_pubkey}</div>
+                <div class="hp-subcard p-3">
+                    <div class="text-[11px] font-medium hp-text-muted">From ({e_sender_handle})</div>
+                    <div class="mono text-xs hp-text break-all mt-1">{e_sender_pubkey}</div>
                 </div>
-                <div class="bg-slate-950/70 border border-slate-800/80 rounded-xl p-3">
-                    <span class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">To ({e_recipient_handle})</span>
-                    <div class="text-xs font-mono text-emerald-300 break-all mt-1">{e_recipient_pubkey}</div>
+                <div class="hp-subcard p-3">
+                    <div class="text-[11px] font-medium hp-text-muted">To ({e_recipient_handle})</div>
+                    <div class="mono text-xs hp-accent-text break-all mt-1">{e_recipient_pubkey}</div>
                 </div>
                 {memo_block}
             </div>
 
-            <!-- Browser Extension Signing -->
             <div class="pt-1 space-y-2.5">
-                <button id="btn-sign-extension" onclick="signWithBrowserWallet()"
-                    class="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold py-3.5 px-5 rounded-xl text-sm transition flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/50">
-                    🔐 Approve & Sign with Phantom / Solflare
+                <button id="btn-sign-extension" type="button" onclick="signWithBrowserWallet()"
+                    class="btn-snap hp-btn-primary w-full h-11 px-4 text-sm">
+                    Approve &amp; Sign with Phantom / Solflare
                 </button>
-                <a href="{e_pay_url}"
-                    class="w-full bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold py-3 px-5 rounded-xl text-sm border border-slate-700 transition flex items-center justify-center gap-2">
-                    📲 Open in Mobile Wallet (Solana Pay)
-                </a>
-                <div id="sign-feedback" class="hidden text-xs rounded-xl p-3 border"></div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <a href="{e_pay_url}"
+                        class="btn-snap hp-btn-secondary w-full h-10 px-4 text-xs">
+                        Open in Wallet App (Solana Pay)
+                    </a>
+                    <a id="btn-open-phantom-mobile" href="#" rel="noreferrer"
+                        class="btn-snap hp-btn-secondary w-full h-10 px-4 text-xs">
+                        Open in Phantom Mobile
+                    </a>
+                </div>
+                <div id="sign-feedback" aria-live="polite" class="hidden text-xs rounded-lg p-3"></div>
             </div>
         </section>
 
-        <!-- Scannable Solana Pay QR & Unsigned Payload -->
         <section class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div class="bg-slate-900/75 border border-slate-800 rounded-2xl p-5 flex flex-col items-center justify-center text-center space-y-3">
-                <span class="text-xs font-bold uppercase tracking-wider text-slate-300">Scan with Mobile Wallet</span>
-                <div id="solana-pay-qr" class="bg-white p-3 rounded-xl inline-flex items-center justify-center shadow-lg"></div>
-                <p class="text-[11px] text-slate-400">Compatible with Phantom, Solflare & Solana Pay mobile apps.</p>
+            <div class="hp-card p-5 flex flex-col items-center justify-center text-center space-y-3">
+                <div class="text-xs font-semibold hp-text">Scan with Mobile Wallet</div>
+                <div id="solana-pay-qr" class="hp-qr-live rounded-lg p-2.5 inline-flex items-center justify-center border hp-divider"></div>
+                <p class="text-[11px] hp-text-muted">Works with Phantom, Solflare, Backpack, and Solana Pay wallets.</p>
             </div>
 
-            <div class="bg-slate-900/75 border border-slate-800 rounded-2xl p-5 space-y-3 flex flex-col justify-between">
+            <div class="hp-card p-5 space-y-3 flex flex-col justify-between">
                 <div>
-                    <div class="flex items-center justify-between mb-1.5">
-                        <label for="unsigned-payload" class="text-xs font-bold uppercase tracking-wider text-slate-300">Base64 Unsigned TX</label>
-                        <button type="button" onclick="copyPayload()" class="text-[11px] bg-slate-800 hover:bg-slate-700 text-emerald-400 px-2.5 py-1 rounded border border-slate-700 font-semibold">
-                            📋 Copy Payload
+                    <div class="flex items-center justify-between gap-2 mb-1.5">
+                        <label for="unsigned-payload" class="text-xs font-semibold hp-text">Base64 Unsigned TX</label>
+                        <button type="button" onclick="copyPayload()" class="btn-snap hp-btn-secondary h-7 px-2.5 text-[11px]">
+                            Copy Payload
                         </button>
                     </div>
                     <textarea id="unsigned-payload" readonly rows="4"
-                        class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-[11px] font-mono text-slate-300 focus:outline-none">{e_unsigned_b64}</textarea>
+                        class="hp-input mono w-full p-2.5 text-[11px]">{e_unsigned_b64}</textarea>
                 </div>
 
-                <form onsubmit="submitManualSignature(event)" class="space-y-2 pt-2 border-t border-slate-800">
-                    <label for="manual-tx-sig" class="block text-xs font-semibold text-slate-300">Manual TX Signature Verification:</label>
+                <form onsubmit="submitManualSignature(event)" class="space-y-2 pt-3 border-t hp-divider">
+                    <label for="manual-tx-sig" class="block text-xs font-medium hp-text-secondary">Manual TX Signature Verification</label>
                     <input id="manual-tx-sig" type="text" placeholder="Paste confirmed Solana TX signature..."
                         value="{e_confirmed_sig}"
-                        class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-emerald-500">
+                        class="hp-input mono w-full h-9 px-3 text-xs">
                     <button id="btn-manual-confirm" type="submit"
-                        class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition">
-                        ✓ Verify Signature On-Chain
+                        class="btn-snap hp-btn-secondary w-full h-9 px-4 text-xs">
+                        Verify Signature On-Chain
                     </button>
                 </form>
             </div>
         </section>
 
-        <div class="text-center pt-2">
-            <a href="/" class="text-xs text-slate-500 hover:text-slate-300">← Return to Solabort Onboarding Portal</a>
+        <div class="text-center pt-1">
+            <a href="/dashboard/transfers" class="hp-link-subtle text-xs">&larr; Return to Solabort Portal</a>
         </div>
     </div>
 
@@ -485,15 +507,21 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
                 img.className = 'block rounded';
                 qrContainer.replaceChildren(img);
             }}
+            const phantomMob = document.getElementById('btn-open-phantom-mobile');
+            if (phantomMob && typeof window !== 'undefined' && window.location) {{
+                const currentHref = window.location.href;
+                const refOrigin = window.location.origin;
+                phantomMob.href = `https://phantom.app/ul/browse/${{encodeURIComponent(currentHref)}}?ref=${{encodeURIComponent(refOrigin)}}`;
+            }}
         }});
 
         function showFeedback(message, isError = false, explorerUrl = '') {{
             const box = document.getElementById('sign-feedback');
-            box.classList.remove('hidden', 'bg-rose-950/50', 'border-rose-700/60', 'text-rose-200', 'bg-emerald-950/50', 'border-emerald-700/60', 'text-emerald-200');
+            box.classList.remove('hidden', 'hp-alert-danger', 'hp-alert-accent');
             if (isError) {{
-                box.classList.add('bg-rose-950/50', 'border-rose-700/60', 'text-rose-200');
+                box.classList.add('hp-alert-danger');
             }} else {{
-                box.classList.add('bg-emerald-950/50', 'border-emerald-700/60', 'text-emerald-200');
+                box.classList.add('hp-alert-accent');
             }}
             box.textContent = String(message || '');
             if (explorerUrl && /^https?:\\/\\//i.test(String(explorerUrl))) {{
@@ -501,7 +529,7 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
                 a.href = String(explorerUrl);
                 a.target = '_blank';
                 a.rel = 'noreferrer';
-                a.className = 'ml-1.5 underline font-bold';
+                a.className = 'ml-1.5 underline font-semibold';
                 a.textContent = 'View Explorer \u2192';
                 box.appendChild(a);
             }}
@@ -530,23 +558,23 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
             const badge = document.getElementById('tx-status-badge');
             if (badge) {{
                 badge.textContent = 'CONFIRMED';
-                badge.className = 'px-2.5 py-1 rounded-full text-[10px] font-mono font-bold uppercase border bg-emerald-950/60 text-emerald-300 border-emerald-700/60';
+                badge.className = 'mono text-[10px] hp-badge hp-badge-accent';
             }}
             const sigInput = document.getElementById('manual-tx-sig');
             if (sigInput) sigInput.value = signature;
-            showFeedback('\u2705 Transaction verified & confirmed on Solana!', false, data.explorer_url || '');
+            showFeedback('Transaction verified and confirmed on Solana.', false, data.explorer_url || '');
             return data;
         }}
 
         async function signWithBrowserWallet() {{
             const btn = document.getElementById('btn-sign-extension');
-            const provider = (window.phantom && window.phantom.solana) || window.solana || window.solflare;
+            const provider = (window.phantom && window.phantom.solana) || window.solflare || window.solana;
             if (!provider) {{
-                showFeedback('No Phantom or Solflare browser extension detected. Use the Solana Pay QR code or mobile button below.', true);
+                showFeedback('No Phantom or Solflare browser extension detected here. On mobile, tap "Open in Phantom Mobile" or scan the QR code below.', true);
                 return;
             }}
             if (typeof solanaWeb3 === 'undefined') {{
-                showFeedback('Solana Web3 library failed to load. Check internet connection or sign manually.', true);
+                showFeedback('Solana Web3 library failed to load. Check internet connection or sign via Solana Pay below.', true);
                 return;
             }}
 
@@ -556,9 +584,9 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
                 await provider.connect();
                 const connectedKey = provider.publicKey ? provider.publicKey.toString() : '';
                 if (connectedKey && SENDER_PUBKEY && connectedKey !== SENDER_PUBKEY) {{
-                    showFeedback(`Connected wallet (${{connectedKey.slice(0, 6)}}...) differs from expected sender (${{SENDER_PUBKEY.slice(0, 6)}}...). Please switch accounts in your wallet.`, true);
+                    showFeedback(`Connected wallet (${{connectedKey.slice(0, 6)}}...) differs from expected sender (${{SENDER_PUBKEY.slice(0, 6)}}...). Switch accounts in your wallet and retry.`, true);
                     btn.disabled = false;
-                    btn.textContent = '🔐 Approve & Sign with Phantom / Solflare';
+                    btn.textContent = 'Approve & Sign with Phantom / Solflare';
                     return;
                 }}
 
@@ -592,7 +620,7 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
                 showFeedback(err.message || 'Wallet signing cancelled or failed.', true);
             }} finally {{
                 btn.disabled = false;
-                btn.textContent = '🔐 Approve & Sign with Phantom / Solflare';
+                btn.textContent = 'Approve & Sign with Phantom / Solflare';
             }}
         }}
 
@@ -612,7 +640,7 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
                 showFeedback(err.message || 'Verification failed. Wait a few seconds and retry.', true);
             }} finally {{
                 btn.disabled = false;
-                btn.textContent = '✓ Verify Signature On-Chain';
+                btn.textContent = 'Verify Signature On-Chain';
             }}
         }}
     </script>

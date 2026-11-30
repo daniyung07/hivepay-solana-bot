@@ -121,7 +121,7 @@ def build_tier_info(
     elif sub_valid:
         plan_label = f"{plan_days}-Day Active"
     else:
-        plan_label = "Free Tier (Student & P2P)"
+        plan_label = "Free Tier (Personal & P2P)"
     return {
         "tier": "merchant" if licensed else "free",
         "is_licensed": licensed,

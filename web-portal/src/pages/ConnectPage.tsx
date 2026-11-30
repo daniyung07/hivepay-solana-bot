@@ -11,6 +11,7 @@ interface ConnectPageProps {
 export function ConnectPage({ pollar }: ConnectPageProps) {
   const [searchParams] = useSearchParams();
   const initialPhone = searchParams.get('phone') || '';
+  const connectToken = searchParams.get('token') || '';
 
   const [phoneInput, setPhoneInput] = useState(initialPhone);
   const [emailInput, setEmailInput] = useState('');
@@ -43,6 +44,7 @@ export function ConnectPage({ pollar }: ConnectPageProps) {
         pollarUserId: pollar.pollarUserId,
         solanaAddress: pollar.solanaAddress,
         walletType: pollar.walletProvider || 'pollar_managed',
+        connectToken,
       });
       setSavedRecord({
         whatsappNumber: res.user.whatsapp_number || cleanPhone,
@@ -101,18 +103,18 @@ export function ConnectPage({ pollar }: ConnectPageProps) {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl">
+      <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-6 shadow-xl">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/30">
               <ShieldCheck className="h-3.5 w-3.5" />
-              Solana Devnet · Gasless Pollar & Wallet Standard
+              Solana · Gasless Pollar &amp; Wallet Standard
             </span>
             <h1 className="mt-3 text-2xl font-bold tracking-tight text-white">
               Connect Wallet to WhatsApp
             </h1>
-            <p className="mt-1 text-sm text-slate-400">
-              Sign in with Google or Email to create an instant embedded Solana Devnet wallet, or
+            <p className="mt-1 text-sm text-zinc-400">
+              Sign in with Google or Email to create an instant embedded Solana wallet, or
               link Phantom / Solflare cleanly.
             </p>
           </div>
@@ -121,7 +123,7 @@ export function ConnectPage({ pollar }: ConnectPageProps) {
               type="button"
               onClick={() => runAction('logout', pollar.logoutSession, { requirePhone: false, closeEmail: true })}
               disabled={Boolean(busyAction)}
-              className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+              className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
             >
               Switch / Disconnect
             </button>
@@ -129,7 +131,7 @@ export function ConnectPage({ pollar }: ConnectPageProps) {
         </div>
 
         <div className="mt-6">
-          <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
+          <label className="block text-xs font-semibold text-zinc-400">
             WhatsApp Phone Number (digits with country code)
           </label>
           <input
@@ -137,25 +139,25 @@ export function ConnectPage({ pollar }: ConnectPageProps) {
             value={phoneInput}
             onChange={(e) => setPhoneInput(e.target.value)}
             placeholder="e.g. 2348012345678"
-            className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 font-mono text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+            className="mt-2 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-4 py-3 font-mono text-sm text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
           />
-          <p className="mt-1.5 text-xs text-slate-500">
+          <p className="mt-1.5 text-xs text-zinc-500">
             Pre-filled automatically when you tap your WhatsApp bot onboarding link.
           </p>
         </div>
 
         {!pollar.configured && (
-          <div className="mt-5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-200">
+          <div className="mt-5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-200">
             <p className="font-semibold">Pollar Publishable Key Needed</p>
             <p className="mt-1 text-xs text-amber-100/80">
-              Set <code className="rounded bg-slate-950 px-1.5 py-0.5">VITE_POLLAR_PUBLISHABLE_KEY</code>{' '}
-              from <strong>dashboard.pollar.xyz</strong> in <code className="rounded bg-slate-950 px-1.5 py-0.5">web-portal/.env</code> (or Railway variables) to enable Google, Email OTP, and Phantom wallet actions.
+              Set <code className="rounded bg-zinc-950 px-1.5 py-0.5">VITE_POLLAR_PUBLISHABLE_KEY</code>{' '}
+              from <strong>dashboard.pollar.xyz</strong> in <code className="rounded bg-zinc-950 px-1.5 py-0.5">web-portal/.env</code> to enable Google, Email OTP, and Phantom wallet actions.
             </p>
           </div>
         )}
 
         {statusError && (
-          <div className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+          <div className="mt-4 rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
             {statusError}
           </div>
         )}
@@ -166,7 +168,7 @@ export function ConnectPage({ pollar }: ConnectPageProps) {
               type="button"
               disabled={!pollar.configured || Boolean(busyAction)}
               onClick={() => runAction('google', pollar.loginWithGoogle, { requirePhone: true, closeEmail: true })}
-              className="flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-semibold text-slate-950 transition hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-45"
+              className="flex items-center justify-center gap-2 rounded-lg bg-white px-4 py-3 text-sm font-semibold text-zinc-950 transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <KeyRound className="h-4 w-4" />
               {busyAction === 'google' ? 'Opening Google...' : 'Continue with Google'}
@@ -179,7 +181,7 @@ export function ConnectPage({ pollar }: ConnectPageProps) {
                 setStatusError('');
                 setShowEmailForm((v) => !v);
               }}
-              className="flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 text-sm font-semibold text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-45"
+              className="flex items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-3 text-sm font-semibold text-white transition hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Mail className="h-4 w-4" />
               Continue with Email
@@ -189,18 +191,18 @@ export function ConnectPage({ pollar }: ConnectPageProps) {
               type="button"
               disabled={!pollar.configured || Boolean(busyAction)}
               onClick={() => runAction('wallet', pollar.openWalletModal, { requirePhone: true, closeEmail: true })}
-              className="flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-45"
+              className="flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Wallet className="h-4 w-4" />
               {busyAction === 'wallet' ? 'Connecting...' : 'Phantom / Solflare'}
             </button>
           </div>
         ) : (
-          <div className="mt-6 space-y-4 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-5">
+          <div className="mt-6 space-y-4 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
-                  Connected Solana Devnet Wallet ({pollar.walletProvider || 'Pollar'})
+                <p className="text-xs font-semibold text-emerald-300">
+                  Connected Solana Wallet ({pollar.walletProvider || 'Pollar'})
                 </p>
                 <p className="mt-1 break-all font-mono text-sm text-white">
                   {pollar.solanaAddress}
@@ -210,7 +212,7 @@ export function ConnectPage({ pollar }: ConnectPageProps) {
                 type="button"
                 disabled={Boolean(busyAction)}
                 onClick={() => persistWalletBinding(true)}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
+                className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
               >
                 <RefreshCw className={`h-4 w-4 ${busyAction === 'saving' ? 'animate-spin' : ''}`} />
                 {busyAction === 'saving' ? 'Syncing...' : 'Save & Bind WhatsApp'}
@@ -230,7 +232,7 @@ export function ConnectPage({ pollar }: ConnectPageProps) {
               }
               runAction('email', () => pollar.loginWithEmail(cleanEmail), { requirePhone: true });
             }}
-            className="mt-4 flex flex-col gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-4 sm:flex-row"
+            className="mt-4 flex flex-col gap-2 rounded-lg border border-zinc-800 bg-zinc-950/70 p-4 sm:flex-row"
           >
             <input
               type="email"
@@ -238,12 +240,12 @@ export function ConnectPage({ pollar }: ConnectPageProps) {
               value={emailInput}
               onChange={(e) => setEmailInput(e.target.value)}
               placeholder="you@example.com"
-              className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+              className="flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
             />
             <button
               type="submit"
               disabled={!pollar.configured || Boolean(busyAction)}
-              className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
             >
               {busyAction === 'email' ? 'Sending...' : 'Login via Email'}
             </button>
@@ -252,20 +254,20 @@ export function ConnectPage({ pollar }: ConnectPageProps) {
       </div>
 
       {savedRecord && (
-        <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/30 p-6">
+        <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-6">
           <div className="flex items-start gap-3">
             <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-400" />
             <div className="space-y-2 text-sm">
               <h2 className="text-lg font-bold text-white">Wallet Linked to WhatsApp</h2>
-              <p className="text-slate-300">
+              <p className="text-zinc-300">
                 WhatsApp <span className="font-mono text-white">{savedRecord.whatsappNumber}</span> is
                 now bound to <span className="font-mono text-emerald-300">{savedRecord.solanaAddress}</span>{' '}
                 (synced via <strong>{savedRecord.source}</strong>).
               </p>
-              <p className="text-slate-400">
-                Return to WhatsApp and type <code className="rounded bg-slate-900 px-1.5 py-0.5 text-emerald-300">!balance</code>,{' '}
-                <code className="rounded bg-slate-900 px-1.5 py-0.5 text-emerald-300">pay 5 USDC to @friend</code>, or{' '}
-                <code className="rounded bg-slate-900 px-1.5 py-0.5 text-emerald-300">!wallet</code>.
+              <p className="text-zinc-400">
+                Return to WhatsApp and type <code className="rounded bg-zinc-900 px-1.5 py-0.5 text-emerald-300">!balance</code>,{' '}
+                <code className="rounded bg-zinc-900 px-1.5 py-0.5 text-emerald-300">pay 5 USDC to @friend</code>, or{' '}
+                <code className="rounded bg-zinc-900 px-1.5 py-0.5 text-emerald-300">!wallet</code>.
               </p>
               <div className="pt-2">
                 <Link
