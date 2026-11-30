@@ -143,6 +143,7 @@ async def api_dashboard_stream(request: Request):
                             snap["whatsapp_session"].get("qr_mtime"),
                             snap["whatsapp_session"].get("qr_data"),
                             snap["whatsapp_session"].get("pairing_code"),
+                            snap["whatsapp_session"].get("pairing_error"),
                             snap["whatsapp_session"].get("message"),
                         ],
                         "orders": len(snap["activity"].get("orders") or []),
@@ -172,7 +173,7 @@ async def api_dashboard_stream(request: Request):
                     break
                 ticks += 1
                 wa_st = str(snap["whatsapp_session"].get("status") or "").upper()
-                sleep_s = 0.4 if wa_st in ("STARTING", "NEEDS_QR") else 2.0
+                sleep_s = 0.4 if wa_st in ("STARTING", "NEEDS_QR", "RECONNECTING") else 2.0
                 try:
                     await asyncio.wait_for(wake_event.wait(), timeout=sleep_s)
                     wake_event.clear()

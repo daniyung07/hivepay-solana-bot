@@ -22,9 +22,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/tailwind.min.css?v=4.5">
-    <link rel="stylesheet" href="/static/portal.css?v=4.5">
-    <script src="/static/portal.js?v=4.5" defer></script>
+    <link rel="stylesheet" href="/static/tailwind.min.css?v=4.6">
+    <link rel="stylesheet" href="/static/portal.css?v=4.6">
+    <script src="/static/portal.js?v=4.6" defer></script>
 </head>
 <body class="min-h-screen antialiased">
 
@@ -242,31 +242,9 @@
                 </button>
             </div>
 
-            <!-- Sign-Up Form -->
+            <!-- Sign-Up Form (Phone Number & Password Only) -->
             <div id="form-register" class="space-y-3">
                 <h2 class="text-base font-semibold tracking-tight hp-text">Create your Solabort account</h2>
-
-                <button type="button" id="btn-wallet-register" onclick="connectWalletAuth('reg')"
-                    class="btn-snap hp-wallet-connect-btn h-10 w-full px-3 text-xs">
-                    <span>Connect Wallet (Phantom / Solflare)</span>
-                </button>
-
-                <button type="button" id="btn-google-register" onclick="startGoogleAuth('reg')"
-                    class="btn-snap hp-btn-secondary h-9 w-full px-3 text-xs">
-                    <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                        <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
-                        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
-                        <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
-                        <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
-                    </svg>
-                    <span>Continue with Google</span>
-                </button>
-
-                <div class="flex items-center gap-2 text-[11px] hp-text-muted">
-                    <span class="h-px flex-1 border-t hp-divider"></span>
-                    <span>or with email</span>
-                    <span class="h-px flex-1 border-t hp-divider"></span>
-                </div>
 
                 <div>
                     <label for="reg-name" class="mb-1 block text-xs font-medium hp-text-secondary">Full Name</label>
@@ -274,15 +252,9 @@
                         class="hp-input h-9 w-full px-3 text-sm">
                 </div>
 
-                <div>
-                    <label for="reg-email" class="mb-1 block text-xs font-medium hp-text-secondary">Email Address</label>
-                    <input id="reg-email" type="email" autocomplete="email" placeholder="you@example.com"
-                        class="hp-input h-9 w-full px-3 text-sm">
-                </div>
-
                 <div class="space-y-2">
                     <div class="flex items-center justify-between">
-                        <label for="reg-phone" class="block text-xs font-medium hp-text-secondary">WhatsApp Phone</label>
+                        <label for="reg-phone" class="block text-xs font-medium hp-text-secondary">Phone Number</label>
                         <span id="reg-phone-verified-badge" class="hidden mono hp-badge hp-badge-accent text-[10px]">
                             Verified
                         </span>
@@ -342,18 +314,8 @@
                             class="text-[11px] font-medium hp-text-muted hover:underline">Show</button>
                     </div>
                     <input id="reg-password-confirm" type="password" autocomplete="new-password" placeholder="Re-enter password"
+                        onkeydown="if(event.key==='Enter'){handleRegister();}"
                         class="hp-input h-9 w-full px-3 text-sm">
-                </div>
-
-                <div class="space-y-1.5 border-t hp-divider pt-2.5">
-                    <div class="flex items-center justify-between">
-                        <span class="text-xs font-medium hp-text-secondary">WhatsApp Connection</span>
-                        <span class="mono hp-badge hp-badge-accent text-[10px]">Encrypted Session</span>
-                    </div>
-                    <div id="reg-engine-baileys" class="hp-engine-card hp-engine-card-active px-2.5 py-2 text-left text-xs">
-                        <div class="font-semibold hp-text">Solabort Cloud Bridge (Active)</div>
-                        <div class="mt-0.5 text-[10px] hp-text-muted">Instant QR &middot; 8-digit pairing &middot; Preserves unread phone notifications</div>
-                    </div>
                 </div>
 
                 <label class="flex cursor-pointer items-start gap-2.5 border-t hp-divider pt-2.5 text-xs select-none">
@@ -376,36 +338,27 @@
                 </p>
             </div>
 
-            <!-- Sign-In Form -->
+            <!-- Sign-In Form (Phone Number & Password Only) -->
             <div id="form-login" class="hidden space-y-4">
                 <h2 class="text-base font-semibold tracking-tight hp-text">Sign in to Solabort</h2>
 
-                <button type="button" id="btn-wallet-login" onclick="connectWalletAuth('login')"
-                    class="btn-snap hp-wallet-connect-btn h-10 w-full px-3 text-xs">
-                    <span>Connect Wallet (Phantom / Solflare)</span>
-                </button>
-
-                <button type="button" id="btn-google-login" onclick="startGoogleAuth('login')"
-                    class="btn-snap hp-btn-secondary h-10 w-full px-3 text-xs">
-                    <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                        <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
-                        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
-                        <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
-                        <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
-                    </svg>
-                    <span>Continue with Google</span>
-                </button>
-
-                <div class="flex items-center gap-2 text-[11px] hp-text-muted">
-                    <span class="h-px flex-1 border-t hp-divider"></span>
-                    <span>or use password</span>
-                    <span class="h-px flex-1 border-t hp-divider"></span>
-                </div>
-
                 <div>
-                    <label for="login-identifier" class="mb-1 block text-xs font-medium hp-text-secondary">Email or WhatsApp Number</label>
-                    <input id="login-identifier" type="text" autocomplete="username" placeholder="email@example.com or +234..."
-                        class="hp-input h-10 w-full px-3 text-sm">
+                    <label for="login-identifier" class="mb-1 block text-xs font-medium hp-text-secondary">Phone Number</label>
+                    <div class="hp-reg-phone-row">
+                        <select id="login-country-code" aria-label="Login Country Calling Code"
+                            class="hp-input mono h-10 px-2 text-xs">
+                            <option value="+234" selected>+234 NG</option>
+                            <option value="+233">+233 GH</option>
+                            <option value="+254">+254 KE</option>
+                            <option value="+27">+27 ZA</option>
+                            <option value="+44">+44 UK</option>
+                            <option value="+1">+1 US</option>
+                            <option value="+971">+971 AE</option>
+                        </select>
+                        <input id="login-identifier" type="tel" autocomplete="tel" placeholder="8142397718"
+                            onkeydown="if(event.key==='Enter'){document.getElementById('login-password')?.focus();}"
+                            class="hp-input mono h-10 min-w-0 flex-1 px-3 text-sm">
+                    </div>
                 </div>
 
                 <div>
@@ -440,14 +393,14 @@
             <div id="form-reset" class="hidden space-y-4">
                 <div>
                     <h2 class="text-base font-semibold tracking-tight hp-text">Reset password</h2>
-                    <p class="mt-0.5 text-xs hp-text-muted">Receive a 6-digit recovery code by email or phone.</p>
+                    <p class="mt-0.5 text-xs hp-text-muted">Receive a 6-digit recovery code for your phone number.</p>
                 </div>
 
                 <div>
-                    <label for="reset-identifier" class="mb-1 block text-xs font-medium hp-text-secondary">Email or WhatsApp Number</label>
+                    <label for="reset-identifier" class="mb-1 block text-xs font-medium hp-text-secondary">Phone Number</label>
                     <div class="flex gap-2">
-                        <input id="reset-identifier" type="text" placeholder="you@example.com or +234..."
-                            class="hp-input h-10 min-w-0 flex-1 px-3 text-sm">
+                        <input id="reset-identifier" type="tel" autocomplete="tel" placeholder="+2348142397718 or 08142397718"
+                            class="hp-input mono h-10 min-w-0 flex-1 px-3 text-sm">
                         <button type="button" id="btn-send-reset-code" onclick="requestPasswordResetCode()"
                             class="btn-snap hp-btn-secondary h-10 shrink-0 px-3 text-xs">
                             Send Code
@@ -975,12 +928,24 @@
                         <div id="wa-panel-mobile" class="hidden space-y-4 text-xs">
                             <div class="hp-alert-info rounded-lg px-3.5 py-2.5 space-y-1">
                                 <p class="font-semibold">On Phone? No camera needed:</p>
-                                <p>WhatsApp &rarr; Linked Devices &rarr; Link with phone number &rarr; Enter code below.</p>
+                                <p>1. Select your country code, enter your WhatsApp number, and click <strong>Get 8-Digit Code</strong>.</p>
+                                <p>2. On your phone open <strong>WhatsApp &rarr; Linked Devices &rarr; Link a Device &rarr; Link with phone number instead</strong> and enter the 8-digit code.</p>
                             </div>
                             <div class="space-y-1.5">
                                 <label for="wa-pair-phone" class="block font-medium hp-text-secondary">WhatsApp Number to Link</label>
                                 <div class="flex flex-wrap items-center gap-2">
-                                    <input id="wa-pair-phone" type="tel" placeholder="2348012345678"
+                                    <select id="wa-pair-country-code" aria-label="WhatsApp Country Calling Code"
+                                        class="hp-input mono h-10 px-2 text-xs">
+                                        <option value="+234" selected>+234 NG</option>
+                                        <option value="+233">+233 GH</option>
+                                        <option value="+254">+254 KE</option>
+                                        <option value="+27">+27 ZA</option>
+                                        <option value="+44">+44 UK</option>
+                                        <option value="+1">+1 US</option>
+                                        <option value="+971">+971 AE</option>
+                                    </select>
+                                    <input id="wa-pair-phone" type="tel" autocomplete="tel" placeholder="8142397718"
+                                        onkeydown="if(event.key==='Enter'){requestWhatsAppPairCode();}"
                                         class="hp-input mono h-10 min-w-0 flex-1 px-3 text-xs">
                                     <button type="button" id="btn-wa-pair-code" onclick="requestWhatsAppPairCode()"
                                         class="btn-snap hp-btn-primary h-10 shrink-0 px-4 text-xs">
@@ -988,9 +953,10 @@
                                     </button>
                                 </div>
                             </div>
+                            <p id="wa-pair-error" aria-live="polite" class="hidden rounded-lg px-3 py-2 text-xs font-medium hp-alert-danger"></p>
                             <div id="wa-pairing-code-box" class="hidden hp-card px-4 py-3.5 text-xs space-y-2">
                                 <div class="flex flex-wrap items-center justify-between gap-2">
-                                    <span class="font-medium hp-text-muted">8-Digit Pairing Code</span>
+                                    <span id="wa-pairing-code-label" class="font-medium hp-text-muted">8-Digit Pairing Code</span>
                                     <div class="flex items-center gap-2">
                                         <span id="wa-pairing-code-val" class="mono text-lg font-bold tracking-widest hp-accent-text">----</span>
                                         <button type="button" id="btn-copy-wa-pair-code" onclick="copyWaPairingCode()"
@@ -999,6 +965,7 @@
                                         </button>
                                     </div>
                                 </div>
+                                <p id="wa-pairing-code-hint" class="text-[11px] hp-text-muted">Enter this code in WhatsApp &rarr; Linked Devices &rarr; Link with phone number instead.</p>
                             </div>
                         </div>
 

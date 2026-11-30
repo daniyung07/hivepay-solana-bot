@@ -26,7 +26,7 @@ import command_router
 from config import SOLANA_CLUSTER, SOLANA_USDC_MINT
 import paystack_engine
 import push_engine
-from session_manager import SessionLimitError
+from session_manager import SessionLimitError, normalize_wa_pair_phone
 import solana_db
 import solana_engine
 import supabase_bridge
@@ -979,6 +979,26 @@ class PairCodeRequest(BaseModel):
     phone: Optional[str] = ""
 
 
+def _resolve_loopback_api_base(request: Request) -> str:
+    """Resolve the local Uvicorn loopback base URL for Baileys worker IPC, safe behind HTTPS proxies."""
+    env_base = os.getenv("INTERNAL_API_BASE", "").strip()
+    if env_base:
+        return env_base.rstrip("/")
+    server = request.scope.get("server") if isinstance(request.scope, dict) else None
+    server_port = server[1] if isinstance(server, (tuple, list)) and len(server) >= 2 else None
+    if isinstance(server_port, int) and server_port not in (80, 443):
+        port = server_port
+    else:
+        env_port_raw = (os.getenv("PORT", "") or "").strip()
+        if env_port_raw.isdigit():
+            port = int(env_port_raw)
+        elif request.url.port and request.url.port not in (80, 443):
+            port = int(request.url.port)
+        else:
+            port = 8000
+    return f"http://127.0.0.1:{port}"
+
+
 @router.post("/api/dashboard/whatsapp/start")
 def api_dashboard_wa_start(request: Request, req: Optional[StartWhatsAppRequest] = None):
     """Launch this authenticated user's isolated WhatsApp worker."""
@@ -1000,8 +1020,7 @@ def api_dashboard_wa_start(request: Request, req: Optional[StartWhatsAppRequest]
             status_code=400,
             detail="Bind your WhatsApp phone number in Account Settings before starting WhatsApp.",
         )
-    port = request.url.port or int(os.getenv("PORT", "8000") or "8000")
-    api_base = f"http://127.0.0.1:{port}"
+    api_base = _resolve_loopback_api_base(request)
     try:
         wa_status = get_session_manager().start_session(
             merchant,
@@ -1034,14 +1053,17 @@ def api_dashboard_wa_pair_code(request: Request, req: Optional[PairCodeRequest] 
             detail="Please select Custodial or bind an External Solana wallet before pairing WhatsApp.",
         )
     raw_phone = (req.phone if req else "") or merchant.get("phone") or ""
-    digits = "".join(ch for ch in raw_phone if ch.isdigit())
-    if len(digits) < 7:
-        raise HTTPException(status_code=400, detail="Enter a valid phone number with country code (e.g. 2348012345678).")
+    digits = normalize_wa_pair_phone(raw_phone)
+    if not digits:
+        raise HTTPException(
+            status_code=400,
+            detail="Enter a valid WhatsApp phone number with country code (e.g. +2348142397718).",
+        )
 
-    port = request.url.port or int(os.getenv("PORT", "8000") or "8000")
-    api_base = f"http://127.0.0.1:{port}"
+    api_base = _resolve_loopback_api_base(request)
     mgr = get_session_manager()
-    mgr.stop_session(int(merchant["id"]), merchant=merchant, unlink=False)
+    # Always wipe any stale Baileys creds before requesting an 8-digit pairing code
+    mgr.stop_session(int(merchant["id"]), merchant=merchant, unlink=True)
     try:
         wa_status = mgr.start_session(
             merchant,
@@ -1050,6 +1072,8 @@ def api_dashboard_wa_pair_code(request: Request, req: Optional[PairCodeRequest] 
             pair_phone=digits,
         )
         return {"success": True, "whatsapp_session": wa_status}
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
     except SessionLimitError as err:
         raise HTTPException(status_code=429, detail=str(err))
     except Exception as err:
@@ -1081,8 +1105,7 @@ def api_dashboard_wa_reverify(request: Request):
     require_merchant_license(ctx, "WhatsApp connection verification")
     merchant = ctx["merchant"]
     mid = int(merchant["id"])
-    port = request.url.port or int(os.getenv("PORT", "8000") or "8000")
-    api_base = f"http://127.0.0.1:{port}"
+    api_base = _resolve_loopback_api_base(request)
     wa_status = get_session_manager().reverify_session(mid, merchant, api_base=api_base)
     if wa_status.get("verified_live") and wa_status.get("connected"):
         solana_db.mark_merchant_wa_connected(mid)

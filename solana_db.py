@@ -3495,11 +3495,59 @@ def _row_to_whatsapp_session_dict(row: sqlite3.Row) -> Dict[str, Any]:
     }
 
 
+def _phone_lookup_digits_candidates(raw_identifier: str) -> List[str]:
+    """Build deduplicated E.164/local digit variants so 0814..., 814..., 234814..., +2340814... all match."""
+    ident = (raw_identifier or "").strip()
+    if not ident or "@" in ident:
+        return []
+    digits = re.sub(r"[^0-9]", "", ident)
+    if len(digits) < 7:
+        return []
+    out: List[str] = []
+
+    def _add(val: str) -> None:
+        if val and len(val) >= 7 and val not in out:
+            out.append(val)
+
+    _add(digits)
+    if digits.startswith("00") and len(digits) >= 9:
+        digits = digits[2:]
+        _add(digits)
+    if digits.startswith("2340") and len(digits) == 14:
+        _add("234" + digits[4:])
+    if len(digits) == 11 and digits.startswith("0") and digits[1] in ("7", "8", "9"):
+        _add("234" + digits[1:])
+        _add(digits[1:])
+    if len(digits) == 10 and digits[0] in ("7", "8", "9"):
+        _add("234" + digits)
+        _add("0" + digits)
+    if digits.startswith("234") and len(digits) == 13:
+        _add("0" + digits[3:])
+    return out
+
+
+def _canonicalize_phone_for_storage(raw_phone: str) -> str:
+    """Normalize a phone input into a canonical E.164-style handle (e.g. +2348142397718)."""
+    cleaned = (raw_phone or "").strip()
+    digits = re.sub(r"[^0-9]", "", cleaned)
+    if digits.startswith("00") and len(digits) >= 9:
+        digits = digits[2:]
+    if digits.startswith("2340") and len(digits) == 14:
+        digits = "234" + digits[4:]
+    elif len(digits) == 11 and digits.startswith("0") and digits[1] in ("7", "8", "9"):
+        digits = "234" + digits[1:]
+    elif len(digits) == 10 and digits[0] in ("7", "8", "9"):
+        digits = "234" + digits
+    if digits:
+        return f"+{digits}"
+    return _normalize_handle(cleaned)
+
+
 def register_merchant(
     name: str,
-    email: str,
-    phone: str,
-    password: str,
+    email: str = "",
+    phone: str = "",
+    password: str = "",
     wallet: str = "",
     wallet_type: str = "custodial",
     terms_accepted: bool = False,
@@ -3514,14 +3562,19 @@ def register_merchant(
 
     if not name:
         raise SolanaDBError("Full name is required.")
-    if not email or "@" not in email:
-        raise SolanaDBError("A valid email address is required.")
-    if not phone or len(phone) < 8:
+    phone_digits_raw = re.sub(r"[^0-9]", "", phone)
+    if not phone or len(phone_digits_raw) < 8:
         raise SolanaDBError("A valid phone number with country code is required.")
     if not password or len(password) < 6:
         raise SolanaDBError("Password must be at least 6 characters long.")
 
-    norm_phone = _normalize_handle(phone)
+    norm_phone = _canonicalize_phone_for_storage(phone)
+    phone_digits = re.sub(r"[^0-9]", "", norm_phone)
+    if not email:
+        email = f"{phone_digits}@phone.solabort.app"
+    elif "@" not in email:
+        raise SolanaDBError("A valid email address is required.")
+
     now_iso = _utc_now_iso()
     pw_hash, salt = _hash_password(password)
     terms_int = 1 if terms_accepted else 0
@@ -3534,21 +3587,26 @@ def register_merchant(
             conn = _get_connection(db_path)
             conn.execute("BEGIN IMMEDIATE;")
 
-            # Check if email or phone already registered (including +/-/formatting canonicalization)
-            phone_digits = re.sub(r"[^0-9]", "", phone)
+            # Check if email or phone already registered (including +/-/0-local canonicalization)
+            digit_candidates = _phone_lookup_digits_candidates(norm_phone)
+            for c in _phone_lookup_digits_candidates(phone):
+                if c not in digit_candidates:
+                    digit_candidates.append(c)
+
             existing = conn.execute(
                 "SELECT id, email, phone FROM merchant_accounts WHERE email = ? OR phone = ?;",
                 (email, norm_phone),
             ).fetchone()
-            if not existing and len(phone_digits) >= 7:
+            if not existing and digit_candidates:
+                placeholders = ",".join("?" for _ in digit_candidates)
                 existing = conn.execute(
-                    "SELECT id, email, phone FROM merchant_accounts "
-                    "WHERE REPLACE(REPLACE(REPLACE(REPLACE(phone, '+', ''), ' ', ''), '-', ''), '@', '') = ?;",
-                    (phone_digits,),
+                    f"SELECT id, email, phone FROM merchant_accounts "
+                    f"WHERE REPLACE(REPLACE(REPLACE(REPLACE(phone, '+', ''), ' ', ''), '-', ''), '@', '') IN ({placeholders});",
+                    tuple(digit_candidates),
                 ).fetchone()
 
             if existing:
-                if existing["email"] == email:
+                if existing["email"] == email and not email.endswith("@phone.solabort.app"):
                     raise SolanaDBError("An account with this email address already exists.")
                 raise SolanaDBError("An account with this phone number already exists.")
 
@@ -3908,12 +3966,12 @@ def authenticate_merchant(
 ) -> Dict[str, Any]:
     ident = (identifier or "").strip().lower()
     if not ident:
-        raise SolanaDBError("Email or phone number is required.")
+        raise SolanaDBError("Phone number is required.")
     if not password:
         raise SolanaDBError("Password is required.")
 
-    norm_phone = _normalize_handle(ident) if not ("@" in ident) else ident
-    ident_digits = re.sub(r"[^0-9]", "", ident) if "@" not in ident else ""
+    norm_phone = _canonicalize_phone_for_storage(ident) if not ("@" in ident) else ident
+    digit_candidates = _phone_lookup_digits_candidates(ident)
 
     conn = None
     try:
@@ -3928,20 +3986,21 @@ def authenticate_merchant(
             """,
             (ident, norm_phone),
         ).fetchone()
-        if not row and len(ident_digits) >= 7:
+        if not row and digit_candidates:
+            placeholders = ",".join("?" for _ in digit_candidates)
             row = conn.execute(
-                """
+                f"""
                 SELECT id, name, email, phone, password_hash, salt, pasted_wallet_pubkey,
                        wallet_type, terms_accepted, terms_accepted_at, phone_verified,
                        google_sub, auth_provider, wallet_login_pubkey, password_set, created_at, updated_at
                 FROM merchant_accounts
-                WHERE REPLACE(REPLACE(REPLACE(REPLACE(phone, '+', ''), ' ', ''), '-', ''), '@', '') = ?;
+                WHERE REPLACE(REPLACE(REPLACE(REPLACE(phone, '+', ''), ' ', ''), '-', ''), '@', '') IN ({placeholders});
                 """,
-                (ident_digits,),
+                tuple(digit_candidates),
             ).fetchone()
 
         if not row:
-            raise SolanaDBError("No merchant account found with that email or phone.")
+            raise SolanaDBError("No account found with that phone number.")
 
         if "password_set" in row.keys() and not bool(row["password_set"]):
             raise SolanaDBError("Incorrect password. Please try again.")
@@ -5372,8 +5431,8 @@ def create_password_reset_code(
     """Generate a 6-digit password reset code for an existing merchant account."""
     ident = (identifier or "").strip().lower()
     if not ident:
-        raise SolanaDBError("Enter your registered email address or WhatsApp phone number.")
-    norm_phone = _normalize_handle(ident) if "@" not in ident else ident
+        raise SolanaDBError("Enter your registered phone number.")
+    norm_phone = _canonicalize_phone_for_storage(ident) if "@" not in ident else ident
     now_dt = datetime.now(timezone.utc)
     expires_dt = now_dt + timedelta(minutes=max(1, int(ttl_minutes)))
     code = f"{secrets.randbelow(1000000):06d}"
@@ -5383,19 +5442,20 @@ def create_password_reset_code(
         conn = None
         try:
             conn = _get_connection(db_path)
-            ident_digits = re.sub(r"[^0-9]", "", ident) if "@" not in ident else ""
+            digit_candidates = _phone_lookup_digits_candidates(ident)
             row = conn.execute(
                 "SELECT id, email, phone FROM merchant_accounts WHERE email = ? OR phone = ?;",
                 (ident, norm_phone),
             ).fetchone()
-            if not row and len(ident_digits) >= 7:
+            if not row and digit_candidates:
+                placeholders = ",".join("?" for _ in digit_candidates)
                 row = conn.execute(
-                    "SELECT id, email, phone FROM merchant_accounts WHERE "
-                    "REPLACE(REPLACE(REPLACE(REPLACE(phone, '+', ''), ' ', ''), '-', ''), '@', '') = ?;",
-                    (ident_digits,),
+                    f"SELECT id, email, phone FROM merchant_accounts WHERE "
+                    f"REPLACE(REPLACE(REPLACE(REPLACE(phone, '+', ''), ' ', ''), '-', ''), '@', '') IN ({placeholders});",
+                    tuple(digit_candidates),
                 ).fetchone()
             if not row:
-                raise SolanaDBError("No account found with that email or phone number.")
+                raise SolanaDBError("No account found with that phone number.")
 
             mid = int(row["id"])
             conn.execute("BEGIN IMMEDIATE;")
@@ -5448,7 +5508,7 @@ def reset_merchant_password_with_code(
     if not new_password or len(new_password) < 6:
         raise SolanaDBError("New password must be at least 6 characters long.")
 
-    norm_phone = _normalize_handle(ident) if "@" not in ident else ident
+    norm_phone = _canonicalize_phone_for_storage(ident) if "@" not in ident else ident
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
     code_hash = _hash_otp_code(clean_code)
@@ -5457,19 +5517,20 @@ def reset_merchant_password_with_code(
         conn = None
         try:
             conn = _get_connection(db_path)
-            ident_digits = re.sub(r"[^0-9]", "", ident) if "@" not in ident else ""
+            digit_candidates = _phone_lookup_digits_candidates(ident)
             row = conn.execute(
                 "SELECT id, phone FROM merchant_accounts WHERE email = ? OR phone = ?;",
                 (ident, norm_phone),
             ).fetchone()
-            if not row and len(ident_digits) >= 7:
+            if not row and digit_candidates:
+                placeholders = ",".join("?" for _ in digit_candidates)
                 row = conn.execute(
-                    "SELECT id, phone FROM merchant_accounts WHERE "
-                    "REPLACE(REPLACE(REPLACE(REPLACE(phone, '+', ''), ' ', ''), '-', ''), '@', '') = ?;",
-                    (ident_digits,),
+                    f"SELECT id, phone FROM merchant_accounts WHERE "
+                    f"REPLACE(REPLACE(REPLACE(REPLACE(phone, '+', ''), ' ', ''), '-', ''), '@', '') IN ({placeholders});",
+                    tuple(digit_candidates),
                 ).fetchone()
             if not row:
-                raise SolanaDBError("No account found with that email or phone number.")
+                raise SolanaDBError("No account found with that phone number.")
             mid = int(row["id"])
 
             code_row = conn.execute(

@@ -44,6 +44,24 @@ def get_internal_secret() -> str:
     return env_sec or _DEFAULT_INTERNAL_SECRET
 
 
+def normalize_wa_pair_phone(raw_phone: Optional[str]) -> str:
+    """Normalize a phone input into strict WhatsApp E.164 digits without leading '+' or trunk '0'."""
+    digits = "".join(ch for ch in str(raw_phone or "") if ch.isdigit())
+    if not digits:
+        return ""
+    if digits.startswith("00") and len(digits) > 4:
+        digits = digits[2:]
+    if len(digits) == 11 and digits.startswith("0") and digits[1] in "789":
+        digits = "234" + digits[1:]
+    elif len(digits) == 10 and digits[0] in "789":
+        digits = "234" + digits
+    elif len(digits) == 14 and digits.startswith("2340"):
+        digits = "234" + digits[4:]
+    if digits.startswith("0") or len(digits) < 10 or len(digits) > 15:
+        return ""
+    return digits
+
+
 class SessionLimitError(Exception):
     """Raised when MAX_CONCURRENT_SESSIONS would be exceeded."""
 
@@ -230,6 +248,7 @@ class WhatsAppSessionManager:
             "qr_available": False,
             "qr_data": "",
             "pairing_code": pairing_code,
+            "pairing_error": "",
             "message": message,
             "pid": pid,
             "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -269,7 +288,12 @@ class WhatsAppSessionManager:
         paths["auth_dir"].mkdir(parents=True, exist_ok=True)
         session_key = f"merchant_{mid}"
 
-        clean_pair_phone = "".join(ch for ch in str(pair_phone or "") if ch.isdigit())
+        raw_pair_phone = str(pair_phone or "").strip()
+        clean_pair_phone = normalize_wa_pair_phone(raw_pair_phone) if raw_pair_phone else ""
+        if raw_pair_phone and not clean_pair_phone:
+            raise ValueError(
+                "Enter a valid WhatsApp phone number with country code (e.g. +2348142397718)."
+            )
         saved_settings = solana_db.get_merchant_settings(mid, include_secrets=False) or {}
         saved_engine = str(saved_settings.get("whatsapp_engine") or "baileys").strip().lower()
         if saved_engine not in VALID_ENGINES:
@@ -300,7 +324,7 @@ class WhatsAppSessionManager:
             if existing is not None and existing.poll() is None:
                 if existing_eng == chosen_engine and not clean_pair_phone:
                     return self.get_status(mid, merchant=merchant)
-                self.stop_session(mid, merchant=merchant, unlink=False)
+                self.stop_session(mid, merchant=merchant, unlink=bool(clean_pair_phone))
 
             alive_count = self._prune_dead_procs()
             if alive_count >= MAX_CONCURRENT_SESSIONS:
@@ -312,7 +336,12 @@ class WhatsAppSessionManager:
             db_row = solana_db.get_whatsapp_session(mid)
             prev_state = self._read_state_file(paths["state_file"]) or {}
             prev_state_eng = str(prev_state.get("engine") or "").strip().lower()
-            is_unlinked = (not db_row) or (not db_row.get("connected_at")) or (prev_state_eng and prev_state_eng != chosen_engine)
+            is_unlinked = (
+                bool(clean_pair_phone)
+                or (not db_row)
+                or (not db_row.get("connected_at"))
+                or (prev_state_eng and prev_state_eng != chosen_engine)
+            )
 
             if chosen_engine == "baileys":
                 if is_unlinked:
@@ -342,6 +371,8 @@ class WhatsAppSessionManager:
                 env["BAILEYS_INTERNAL_SECRET"] = internal_secret
                 if clean_pair_phone:
                     env["BAILEYS_PAIR_PHONE"] = clean_pair_phone
+                else:
+                    env.pop("BAILEYS_PAIR_PHONE", None)
 
                 worker_script = BASE_DIR / "baileys_worker" / "worker.mjs"
                 cmd = [
@@ -368,7 +399,7 @@ class WhatsAppSessionManager:
                 use_headless = True
                 active_dir_str = str(paths["auth_dir"])
                 start_msg = (
-                    "Connecting via Solabort Cloud Bridge and requesting 8-digit pairing code..."
+                    f"Connecting to WhatsApp to request 8-digit code for +{clean_pair_phone}..."
                     if clean_pair_phone
                     else "Connecting via Solabort Cloud Bridge (instant QR)..."
                 )
@@ -563,6 +594,7 @@ class WhatsAppSessionManager:
         qr_file_exists = paths["qr_file"].exists() and paths["qr_file"].is_file()
         qr_data = str((state or {}).get("qr_data") or "").strip()
         pairing_code = str((state or {}).get("pairing_code") or "").strip()
+        pairing_error = str((state or {}).get("pairing_error") or "").strip()
 
         with self._lock:
             proc = self._procs.get(mid)
@@ -637,6 +669,7 @@ class WhatsAppSessionManager:
         if connected:
             qr_data = ""
             pairing_code = ""
+            pairing_error = ""
             status = "ONLINE"
             self._reverify_until.pop(mid, None)
         elif running and status not in ("RECONNECTING",) and (qr_available or pairing_code):
@@ -689,6 +722,7 @@ class WhatsAppSessionManager:
             "qr_data": qr_data,
             "qr_mtime": qr_mtime,
             "pairing_code": pairing_code,
+            "pairing_error": pairing_error,
             "headless": True if active_engine == "baileys" else bool((state or {}).get("headless", HEADLESS_MODE)),
             "message": message,
             "bound_phone": (merchant or {}).get("phone") or (db_row or {}).get("bound_phone") or "",

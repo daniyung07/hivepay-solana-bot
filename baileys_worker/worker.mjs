@@ -47,7 +47,27 @@ const STATE_FILE = path.resolve(args["state-file"] || process.env.SESSION_STATE_
 const QR_FILE = path.resolve(args["qr-file"] || process.env.WHATSAPP_QR_FILE || "./sessions/merchant_1/whatsapp_qr.png");
 const API_BASE = String(args["api-base"] || process.env.INTERNAL_API_BASE || "http://127.0.0.1:8000").replace(/\/+$/, "");
 const INTERNAL_SECRET = String(args["internal-secret"] || process.env.BAILEYS_INTERNAL_SECRET || "").trim();
-const PAIR_PHONE = String(args["pair-phone"] || process.env.BAILEYS_PAIR_PHONE || "").replace(/\D/g, "");
+function normalizeWaPairPhone(rawPhone) {
+  let digits = String(rawPhone || "").replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("00") && digits.length > 4) {
+    digits = digits.slice(2);
+  }
+  if (digits.length === 11 && digits.startsWith("0") && "789".includes(digits[1])) {
+    digits = "234" + digits.slice(1);
+  } else if (digits.length === 10 && "789".includes(digits[0])) {
+    digits = "234" + digits;
+  } else if (digits.length === 14 && digits.startsWith("2340")) {
+    digits = "234" + digits.slice(4);
+  }
+  if (digits.startsWith("0") || digits.length < 10 || digits.length > 15) {
+    return "";
+  }
+  return digits;
+}
+
+const RAW_PAIR_PHONE = String(args["pair-phone"] || process.env.BAILEYS_PAIR_PHONE || "").trim();
+const PAIR_PHONE = normalizeWaPairPhone(RAW_PAIR_PHONE);
 const LOGIN_TIMEOUT_SECONDS = Math.max(30, Number(args["login-timeout"] || process.env.LOGIN_TIMEOUT_SECONDS || "300") || 300);
 const POLLAR_POLL_MS = Math.max(2000, Number(process.env.POLLAR_TX_POLL_INTERVAL || "5") * 1000 || 5000);
 const BASE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -60,9 +80,14 @@ const VERBOSE_WA_LOGS = process.env.VERBOSE_WA_LOGS === "1";
 const logger = pino({ level: process.env.BAILEYS_LOG_LEVEL || "silent" });
 
 function log(msg, ...rest) {
-  if (!VERBOSE_WA_LOGS) return;
   const ts = new Date().toTimeString().slice(0, 8);
   console.log(`${ts} [INFO] [Bridge#${MERCHANT_ID}] ${msg}`, ...rest);
+}
+
+function logDebug(msg, ...rest) {
+  if (!VERBOSE_WA_LOGS) return;
+  const ts = new Date().toTimeString().slice(0, 8);
+  console.log(`${ts} [DEBUG] [Bridge#${MERCHANT_ID}] ${msg}`, ...rest);
 }
 
 function logWarn(msg, ...rest) {
@@ -143,6 +168,7 @@ let lastState = {
   qr_available: false,
   qr_data: "",
   pairing_code: "",
+  pairing_error: "",
   ws_open: false,
   ws_ready_state: null,
   connection_state: wsConnectionState,
@@ -179,6 +205,9 @@ function writeSessionState(status, message, opts = {}) {
     qr_available: clearQr ? false : Boolean(opts.qrAvailable ?? lastState.qr_available),
     qr_data: clearQr ? "" : String(opts.qrData ?? lastState.qr_data ?? ""),
     pairing_code: clearQr ? "" : String(opts.pairingCode ?? lastState.pairing_code ?? ""),
+    pairing_error: opts.pairingError !== undefined
+      ? String(opts.pairingError || "")
+      : (clearQr ? "" : String(lastState.pairing_error ?? "")),
     connected_phone: connectedPhone,
     bot_phone: connectedPhone,
     message: String(message || ""),
@@ -240,7 +269,7 @@ async function getCachedBaileysVersion() {
     try {
       const fetched = await Promise.race([
         fetcher(),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("version fetch timeout")), 2500)),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("version fetch timeout")), 6000)),
       ]);
       if (fetched?.version && Array.isArray(fetched.version)) {
         try {
@@ -341,10 +370,12 @@ async function sendTextAndOptionalVoice(sock, remoteJid, replyText, voiceFilePat
       await sleep(500);
       try {
         const audioBuf = fs.readFileSync(voiceFilePath);
+        const lowerExt = path.extname(voiceFilePath).toLowerCase();
+        const isOpusPtt = lowerExt === ".ogg" || lowerExt === ".opus";
         const sentVoice = await sock.sendMessage(remoteJid, {
           audio: audioBuf,
-          mimetype: "audio/mpeg",
-          ptt: false,
+          mimetype: isOpusPtt ? "audio/ogg; codecs=opus" : "audio/mpeg",
+          ptt: isOpusPtt,
         });
         trackSentId(sentVoice?.key?.id);
         removeIfCachedAudio(voiceFilePath);
@@ -367,8 +398,103 @@ let loginTimeoutHandle = null;
 let pairingTimeoutHandle = null;
 let shuttingDown = false;
 let reconnectAttempts = 0;
+let restartAttempts = 0;
 let everOpened = false;
-let pairingRequested = false;
+
+function hasPairedCreds(creds) {
+  return Boolean(creds && (creds.registered === true || creds.account));
+}
+
+function clearUnpairedAuthResidue(authDir) {
+  const credsPath = path.join(authDir, "creds.json");
+  try {
+    if (!fs.existsSync(credsPath)) return false;
+    const raw = fs.readFileSync(credsPath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (!hasPairedCreds(parsed) && (parsed?.me || parsed?.pairingCode)) {
+      log("Clearing stale unpaired creds.json residue before registration handshake.");
+      wipeDirContents(authDir);
+      return true;
+    }
+  } catch (err) {
+    logWarn("Unreadable creds.json detected (%s); resetting auth dir.", err?.message || err);
+    wipeDirContents(authDir);
+    return true;
+  }
+  return false;
+}
+
+function formatWaPairingError(phoneDigits, code, text) {
+  const c = String(code || "").trim();
+  const t = String(text || "").trim();
+  if (c === "429") {
+    return `WhatsApp temporarily rate-limited pairing codes for +${phoneDigits} (error 429). Wait a few minutes or switch to Desktop QR.`;
+  }
+  if (c === "400" || c === "401" || c === "404" || c === "406") {
+    return `WhatsApp rejected +${phoneDigits} for code pairing (error ${c}${t ? `: ${t}` : ""}). Double-check the country code and WhatsApp number, or use Desktop QR.`;
+  }
+  if (c || t) {
+    return `WhatsApp pairing code request failed (${c ? `error ${c}` : "error"}${t ? `: ${t}` : ""}). Try again or scan the Desktop QR code.`;
+  }
+  return "WhatsApp closed before confirming the 8-digit code. Click Get 8-Digit Code to retry or use Desktop QR.";
+}
+
+async function requestPairingCodeVerified(sock, phoneDigits) {
+  if (!sock?.ws?.isOpen) {
+    throw new Error("WhatsApp WebSocket is not open yet.");
+  }
+
+  let settled = false;
+  let resolveAck;
+  const ackPromise = new Promise((resolve) => {
+    resolveAck = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+  });
+
+  const onFrame = (frame) => {
+    if (!frame || frame instanceof Uint8Array || frame.tag !== "iq") return;
+    const iqType = String(frame.attrs?.type || "").toLowerCase();
+    if (iqType === "result") {
+      resolveAck({ ok: true, kind: "result" });
+      return;
+    }
+    if (iqType === "error") {
+      const children = Array.isArray(frame.content) ? frame.content : [];
+      const errNode = children.find((n) => n && n.tag === "error");
+      const code = String(errNode?.attrs?.code || frame.attrs?.code || "").trim();
+      const text = String(errNode?.attrs?.text || "").trim();
+      resolveAck({ ok: false, code, text });
+    }
+  };
+  const onClose = () => {
+    resolveAck({ ok: false, code: "closed", text: "socket closed" });
+  };
+
+  sock.ws.on("frame", onFrame);
+  sock.ws.on("close", onClose);
+
+  let code = "";
+  let timer = null;
+  try {
+    code = String((await sock.requestPairingCode(phoneDigits)) || "").trim();
+    const ack = await Promise.race([
+      ackPromise,
+      new Promise((resolve) => {
+        timer = setTimeout(() => {
+          resolve(sock?.ws?.isOpen ? { ok: true, kind: "timeout_open" } : { ok: false, code: "closed", text: "socket closed" });
+        }, 5500);
+      }),
+    ]);
+    return { code, ack };
+  } finally {
+    if (timer) clearTimeout(timer);
+    try { sock.ws.off("frame", onFrame); } catch {}
+    try { sock.ws.off("close", onClose); } catch {}
+  }
+}
 
 function stopTimers() {
   if (pollarInterval) {
@@ -481,10 +607,25 @@ async function startSocket() {
   if (shuttingDown) return;
   startHealthServer();
   wsConnectionState = "connecting";
-  writeSessionState("STARTING", "Initializing Solabort Cloud Bridge...", { wsOpen: false });
+  writeSessionState(
+    "STARTING",
+    PAIR_PHONE
+      ? `Connecting to WhatsApp to request 8-digit code for +${PAIR_PHONE}...`
+      : "Initializing Solabort Cloud Bridge...",
+    { wsOpen: false }
+  );
+
+  // Never reload a half-baked creds.json (creds.me set by an aborted requestPairingCode while unregistered)
+  clearUnpairedAuthResidue(AUTH_DIR);
 
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
   const version = await getCachedBaileysVersion();
+  log(
+    "Starting WhatsApp socket (version=%s, pairMode=%s, registered=%s)",
+    Array.isArray(version) ? version.join(".") : "default",
+    PAIR_PHONE ? `+${PAIR_PHONE}` : "qr",
+    hasPairedCreds(state.creds)
+  );
 
   const sockConfig = {
     auth: {
@@ -492,7 +633,7 @@ async function startSocket() {
       keys: makeCacheableSignalKeyStore(state.keys, logger),
     },
     logger,
-    browser: Browsers.ubuntu("Chrome"),
+    browser: Browsers.macOS("Chrome"),
     printQRInTerminal: false,
     syncFullHistory: false,
     markOnlineOnConnect: false,
@@ -506,6 +647,15 @@ async function startSocket() {
 
   const sock = makeWASocket(sockConfig);
   activeSock = sock;
+  let pairingRequested = false;
+  let sawNewLogin = false;
+  let credsSaveQueue = Promise.resolve();
+
+  if (RAW_PAIR_PHONE && !PAIR_PHONE) {
+    const badMsg = "Invalid WhatsApp number format. Include your full country code without leading 0 (e.g. 2348142397718).";
+    logWarn("Invalid RAW_PAIR_PHONE=%s", RAW_PAIR_PHONE);
+    writeSessionState("NEEDS_QR", badMsg, { pairingCode: "", pairingError: badMsg });
+  }
 
   if (!loginTimeoutHandle) {
     loginTimeoutHandle = setTimeout(() => {
@@ -516,8 +666,8 @@ async function startSocket() {
         unlinkSafe(QR_FILE);
         writeSessionState(
           "STOPPED",
-          "WhatsApp pairing timed out. Click Launch & Generate QR to try again.",
-          { qrAvailable: false, qrData: "", pairingCode: "" }
+          "WhatsApp pairing timed out. Click Get 8-Digit Code or Launch & Generate QR to try again.",
+          { qrAvailable: false, qrData: "", pairingCode: "", pairingError: "" }
         );
         try {
           sock?.ws?.close();
@@ -528,39 +678,91 @@ async function startSocket() {
   }
 
   async function maybeRequestPairingCode() {
-    if (!PAIR_PHONE || pairingRequested || state.creds.registered || shuttingDown) return;
+    if (!PAIR_PHONE || pairingRequested || hasPairedCreds(state.creds) || shuttingDown || activeSock !== sock) return;
     pairingRequested = true;
     try {
-      const code = await sock.requestPairingCode(PAIR_PHONE);
-      const formatted = String(code || "").trim();
+      // Wait briefly after pair-device/QR so the Noise handshake and pair-device IQ result finish flushing
+      await sleep(500);
+      if (shuttingDown || activeSock !== sock || !sock?.ws?.isOpen) {
+        pairingRequested = false;
+        return;
+      }
+      log("Requesting 8-digit pairing code from WhatsApp for +%s...", PAIR_PHONE);
+      const { code, ack } = await requestPairingCodeVerified(sock, PAIR_PHONE);
+      if (shuttingDown || activeSock !== sock) return;
+      if (!ack?.ok) {
+        const errMsg = formatWaPairingError(PAIR_PHONE, ack?.code, ack?.text);
+        logWarn("WhatsApp rejected pairing code for +%s (code=%s text=%s)", PAIR_PHONE, ack?.code, ack?.text);
+        writeSessionState("NEEDS_QR", errMsg, {
+          qrAvailable: fs.existsSync(QR_FILE),
+          qrData: lastState.qr_data,
+          pairingCode: "",
+          pairingError: errMsg,
+        });
+        return;
+      }
+      const formatted = String(code || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+      if (formatted.length < 8) {
+        const errMsg = "Could not generate a valid 8-digit WhatsApp code. Try again or scan the Desktop QR code.";
+        logWarn("Unexpected short pairing code from Baileys: %s", code);
+        writeSessionState("NEEDS_QR", errMsg, {
+          qrAvailable: fs.existsSync(QR_FILE),
+          qrData: lastState.qr_data,
+          pairingCode: "",
+          pairingError: errMsg,
+        });
+        return;
+      }
       const displayCode = formatted.length === 8 ? `${formatted.slice(0, 4)}-${formatted.slice(4)}` : formatted;
-      log("8-digit pairing code generated for +%s: %s", PAIR_PHONE, displayCode);
+      log("8-digit pairing code confirmed by WhatsApp (%s) for +%s: %s", ack.kind, PAIR_PHONE, displayCode);
       writeSessionState(
         "NEEDS_QR",
-        `Enter 8-digit pairing code ${displayCode} in WhatsApp -> Linked Devices -> Link with phone number.`,
+        `Enter 8-digit code ${displayCode} in WhatsApp -> Linked Devices -> Link with phone number.`,
         {
           qrAvailable: fs.existsSync(QR_FILE),
           qrData: lastState.qr_data,
           pairingCode: displayCode,
+          pairingError: "",
         }
       );
     } catch (err) {
       pairingRequested = false;
+      const errMsg = `Could not request 8-digit code (${err?.message || "network error"}). Retry or use Desktop QR.`;
       logWarn("Pairing code request failed: %s", err?.message || err);
+      writeSessionState("NEEDS_QR", errMsg, {
+        qrAvailable: fs.existsSync(QR_FILE),
+        qrData: lastState.qr_data,
+        pairingCode: "",
+        pairingError: errMsg,
+      });
     }
   }
 
-  if (PAIR_PHONE && !state.creds.registered && !pairingRequested) {
-    pairingTimeoutHandle = setTimeout(() => {
-      maybeRequestPairingCode().catch(() => {});
-    }, 1500);
-  }
-
-  sock.ev.on("creds.update", saveCreds);
+  sock.ev.on("creds.update", () => {
+    credsSaveQueue = credsSaveQueue
+      .then(() => saveCreds())
+      .catch((err) => logWarn("Failed persisting WhatsApp creds: %s", err?.message || err));
+  });
 
   sock.ev.on("connection.update", async (update) => {
-    if (shuttingDown) return;
-    const { connection, lastDisconnect, qr } = update;
+    if (shuttingDown || activeSock !== sock) return;
+    const { connection, lastDisconnect, qr, isNewLogin } = update;
+
+    if (isNewLogin) {
+      sawNewLogin = true;
+      log("WhatsApp pairing accepted (isNewLogin=true). Saving credentials before final reconnect...");
+      writeSessionState(
+        "RECONNECTING",
+        "Pairing accepted on your phone! Finalizing encrypted WhatsApp connection...",
+        {
+          qrAvailable: false,
+          qrData: "",
+          pairingCode: "",
+          pairingError: "",
+          wsOpen: false,
+        }
+      );
+    }
 
     if (qr) {
       try {
@@ -573,14 +775,19 @@ async function startSocket() {
           color: { dark: "#000000", light: "#ffffff" },
         });
         fs.renameSync(tmpQr, QR_FILE);
-        log("QR code generated in %s", QR_FILE);
+        logDebug("QR code generated in %s", QR_FILE);
         const msg = lastState.pairing_code
-          ? `Scan QR code or enter pairing code ${lastState.pairing_code} in WhatsApp -> Linked Devices.`
-          : "Scan the QR code in your Dashboard with WhatsApp -> Linked Devices.";
+          ? `Enter 8-digit code ${lastState.pairing_code} in WhatsApp -> Linked Devices -> Link with phone number.`
+          : lastState.pairing_error
+            ? lastState.pairing_error
+            : PAIR_PHONE && !pairingRequested
+              ? `Requesting 8-digit WhatsApp code for +${PAIR_PHONE}...`
+              : "Scan the QR code in your Dashboard with WhatsApp -> Linked Devices.";
         writeSessionState("NEEDS_QR", msg, {
           qrAvailable: true,
           qrData: qr,
           pairingCode: lastState.pairing_code,
+          pairingError: lastState.pairing_error,
         });
       } catch (err) {
         logWarn("Failed rendering QR PNG: %s", err?.message || err);
@@ -588,9 +795,10 @@ async function startSocket() {
           qrAvailable: false,
           qrData: qr,
           pairingCode: lastState.pairing_code,
+          pairingError: lastState.pairing_error,
         });
       }
-      if (PAIR_PHONE && !state.creds.registered && !pairingRequested) {
+      if (PAIR_PHONE && !hasPairedCreds(state.creds) && !pairingRequested) {
         maybeRequestPairingCode().catch(() => {});
       }
     }
@@ -598,6 +806,7 @@ async function startSocket() {
     if (connection === "open") {
       everOpened = true;
       reconnectAttempts = 0;
+      restartAttempts = 0;
       wsConnectionState = "open";
       if (loginTimeoutHandle) {
         clearTimeout(loginTimeoutHandle);
@@ -718,6 +927,45 @@ async function startSocket() {
       }
 
       const isRestartRequired = statusCode === DisconnectReason.restartRequired || statusCode === 515;
+      if (isRestartRequired) {
+        restartAttempts += 1;
+        if (restartAttempts > 5) {
+          logWarn("Too many WhatsApp 515 restarts (%d). Stopping.", restartAttempts);
+          wsConnectionState = "offline";
+          shuttingDown = true;
+          stopTimers();
+          unlinkSafe(QR_FILE);
+          writeSessionState("OFFLINE", "WhatsApp requested too many restarts. Click Launch or Get 8-Digit Code to retry.", {
+            qrAvailable: false,
+            wsOpen: false,
+            wsReadyState: 3,
+          });
+          setTimeout(() => process.exit(1), 250);
+          return;
+        }
+        wsConnectionState = "reconnecting";
+        writeSessionState(
+          "RECONNECTING",
+          sawNewLogin || hasPairedCreds(state.creds)
+            ? "Pairing accepted! Completing encrypted WhatsApp handshake..."
+            : "WhatsApp requested a quick socket restart. Reconnecting...",
+          {
+            qrAvailable: false,
+            qrData: "",
+            pairingCode: "",
+            pairingError: "",
+            wsOpen: false,
+            wsReadyState: sock?.ws?.socket?.readyState ?? 3,
+          }
+        );
+        log("Socket closed with 515 restartRequired (restart %d/5). Flushing creds before reconnect...", restartAttempts);
+        await credsSaveQueue;
+        setTimeout(() => {
+          startSocket().catch((reErr) => logWarn("Reconnect error: %s", reErr?.message || reErr));
+        }, 700);
+        return;
+      }
+
       if (reconnectAttempts >= 8) {
         logWarn("Max bridge reconnect attempts reached (%s).", errMsg);
         wsConnectionState = "offline";
@@ -733,16 +981,26 @@ async function startSocket() {
         return;
       }
 
+      // If closed before pairing completed (e.g. 408 QR refs expired), clear unpaired residue so reconnect gets fresh registration
+      await credsSaveQueue;
+      if (!everOpened && !sawNewLogin && !hasPairedCreds(state.creds)) {
+        clearUnpairedAuthResidue(AUTH_DIR);
+      }
+
       reconnectAttempts += 1;
       wsConnectionState = "reconnecting";
-      const backoffMs = isRestartRequired ? 500 : Math.min(15000, reconnectAttempts * 2000);
+      const isQrExpired = statusCode === DisconnectReason.timedOut || statusCode === 408;
+      const backoffMs = isQrExpired ? 1000 : Math.min(15000, reconnectAttempts * 2000);
       writeSessionState(
         "RECONNECTING",
-        `WhatsApp socket closed. Reconnecting (${reconnectAttempts}/8)...`,
+        isQrExpired && PAIR_PHONE
+          ? "Pairing code expired. Requesting a fresh 8-digit code..."
+          : `WhatsApp socket closed. Reconnecting (${reconnectAttempts}/8)...`,
         {
           qrAvailable: false,
           qrData: "",
           pairingCode: "",
+          pairingError: "",
           wsOpen: false,
           wsReadyState: sock?.ws?.socket?.readyState ?? 3,
         }

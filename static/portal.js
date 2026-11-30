@@ -21,9 +21,9 @@ let activeWaPairingTab = null;
 let waTabUserPinned = false;
 let prevWaPairingStatus = '';
 let prevWaConnected = false;
+let waPairRequestPending = false;
 let lastQrUrl = null;
 let runtimeInfo = { solana_cluster: 'devnet', is_devnet: true, usdc_mint: '', whatsapp_number: '2349134105732' };
-let googleAuthConfig = null;
 let confirmModalCallback = null;
 let confirmModalLastFocus = null;
 let authModalLastFocus = null;
@@ -353,25 +353,12 @@ function toggleTheme() {
    ========================================================================== */
 
 function updateGoogleAuthButtons() {
-    const enabled = Boolean(googleAuthConfig && googleAuthConfig.enabled);
-    ['btn-google-register', 'btn-google-login'].forEach(id => {
-        const el = document.getElementById(id);
-        if (!el) return;
-        el.classList.toggle('hidden', !enabled);
-        el.hidden = !enabled;
-    });
+    // Third-party OAuth buttons removed; auth uses phone number & password only.
 }
 
 async function loadRuntimeInfo() {
     try {
-        const [rtRes, gRes] = await Promise.all([
-            fetch('/api/public/runtime-info', { credentials: 'same-origin' }),
-            fetch('/api/auth/google/config', { credentials: 'same-origin' }).catch(() => null),
-        ]);
-        if (gRes && gRes.ok) {
-            try { googleAuthConfig = await gRes.json(); } catch (e) {}
-        }
-        updateGoogleAuthButtons();
+        const rtRes = await fetch('/api/public/runtime-info', { credentials: 'same-origin' });
         if (!rtRes.ok) return;
         const info = await rtRes.json();
         const waDigits = String(info.whatsapp_number || runtimeInfo.whatsapp_number || '2349134105732').replace(/\D/g, '') || '2349134105732';
@@ -808,15 +795,65 @@ function togglePasswordVisibility(inputId, btnEl) {
     if (btnEl) btnEl.innerText = show ? 'Hide' : 'Show';
 }
 
+function isSyntheticPhoneEmail(email) {
+    return /@phone\.solabort\.app$/i.test(String(email || '').trim());
+}
+
+function formatDisplayEmail(email, fallback = '') {
+    const clean = String(email || '').trim();
+    if (!clean || isSyntheticPhoneEmail(clean)) return fallback;
+    return clean;
+}
+
+function composePhoneWithCountryCode(rawValue, countryCodeValue = '+234') {
+    const trimmed = String(rawValue || '').trim();
+    if (!trimmed) return '';
+    const ccDigits = String(countryCodeValue || '+234').replace(/\D/g, '') || '234';
+    const compact = trimmed.replace(/[\s\-().]+/g, '');
+    if (compact.startsWith('+')) {
+        let digits = compact.slice(1).replace(/\D/g, '');
+        if (digits.startsWith('2340') && digits.length === 14) {
+            digits = '234' + digits.slice(4);
+        }
+        return digits ? `+${digits}` : '';
+    }
+    let digits = compact.replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.startsWith('00')) {
+        digits = digits.slice(2);
+        if (digits.startsWith('2340') && digits.length === 14) {
+            digits = '234' + digits.slice(4);
+        }
+        return digits ? `+${digits}` : '';
+    }
+    if (digits.startsWith(ccDigits) && digits.length >= ccDigits.length + 7) {
+        if (ccDigits === '234' && digits.startsWith('2340') && digits.length === 14) {
+            digits = '234' + digits.slice(4);
+        }
+        return `+${digits}`;
+    }
+    if (digits.startsWith('234') && digits.length >= 13) {
+        if (digits.startsWith('2340') && digits.length === 14) {
+            digits = '234' + digits.slice(4);
+        }
+        return `+${digits}`;
+    }
+    const stripped = digits.replace(/^0+/, '');
+    return stripped ? `+${ccDigits}${stripped}` : '';
+}
+
 function getComposedRegPhone() {
-    const cc = (document.getElementById('reg-country-code') ? document.getElementById('reg-country-code').value : '+234').trim();
-    const rawEl = document.getElementById('reg-phone');
-    const raw = rawEl ? rawEl.value.trim().replace(/\s+/g, '') : '';
+    const cc = document.getElementById('reg-country-code') ? document.getElementById('reg-country-code').value : '+234';
+    const raw = document.getElementById('reg-phone') ? document.getElementById('reg-phone').value : '';
+    return composePhoneWithCountryCode(raw, cc);
+}
+
+function getComposedLoginIdentifier() {
+    const raw = (document.getElementById('login-identifier') ? document.getElementById('login-identifier').value : '').trim();
     if (!raw) return '';
-    if (raw.startsWith('+')) return raw;
-    if (raw.startsWith('234') && raw.length >= 11) return '+' + raw;
-    const stripped = raw.startsWith('0') ? raw.slice(1) : raw;
-    return cc + stripped;
+    if (raw.includes('@')) return raw;
+    const cc = document.getElementById('login-country-code') ? document.getElementById('login-country-code').value : '+234';
+    return composePhoneWithCountryCode(raw, cc) || raw;
 }
 
 function onRegPhoneInputChange() {
@@ -930,7 +967,7 @@ async function requestPasswordResetCode() {
         const hint = document.getElementById('reset-otp-hint');
         if (!identifier) {
             if (err) {
-                err.innerText = 'Enter your registered email or WhatsApp number.';
+                err.innerText = 'Enter your registered phone number.';
                 err.classList.remove('hidden');
             }
             return;
@@ -948,7 +985,7 @@ async function requestPasswordResetCode() {
             if (hint) {
                 hint.innerText = data.local_preview_code
                     ? `Recovery code generated (local dev preview): ${data.local_preview_code}`
-                    : 'Recovery code generated! Check your email/WhatsApp or enter your 6-digit code.';
+                    : 'Recovery code generated! Check your WhatsApp messages and enter the 6-digit code.';
             }
         } catch (e) {
             if (err) {
@@ -969,7 +1006,7 @@ async function confirmPasswordReset() {
         const err = document.getElementById('err-reset');
         if (!identifier || !code || !newPw) {
             if (err) {
-                err.innerText = 'Enter identifier, 6-digit code, and new password.';
+                err.innerText = 'Enter your phone number, 6-digit code, and new password.';
                 err.classList.remove('hidden');
             }
             return;
@@ -1130,7 +1167,7 @@ function switchAuthTab(tab) {
         if (rstForm) rstForm.classList.remove('hidden');
         tabReg.className = inactiveClass;
         tabLog.className = inactiveClass;
-        const loginVal = document.getElementById('login-identifier') ? document.getElementById('login-identifier').value.trim() : '';
+        const loginVal = getComposedLoginIdentifier();
         const rstInput = document.getElementById('reset-identifier');
         if (rstInput && !rstInput.value && loginVal) rstInput.value = loginVal;
     } else {
@@ -2104,7 +2141,6 @@ window.addEventListener('DOMContentLoaded', async () => {
     setupLiveDirtyListeners();
     initWhatsAppShowcasePreview();
     initWaPairingTabAutoDetect();
-    await handleGoogleOAuthRedirectOnBoot();
     const authedOnBoot = (await Promise.all([loadRuntimeInfo(), refreshDashboard()]))[1];
     await handleLicenseRedirectOnBoot();
     if (authedOnBoot && pendingNotifOnboardPrompt) {
@@ -2946,7 +2982,7 @@ function renderDashboard(data) {
     document.getElementById('nav-user-name').innerText = m.name;
     document.getElementById('nav-user-phone').innerText = m.phone;
     document.getElementById('kpi-name').innerText = m.name;
-    document.getElementById('kpi-email').innerText = m.email;
+    document.getElementById('kpi-email').innerText = formatDisplayEmail(m.email, 'Phone account');
     document.getElementById('kpi-phone').innerText = m.phone_verified ? `${m.phone} (Verified)` : m.phone;
 
     const modeLabel = m.wallet
@@ -3167,16 +3203,50 @@ function initWaPairingTabAutoDetect() {
     }
 }
 
+function getComposedWaPairPhone() {
+    const ccEl = document.getElementById('wa-pair-country-code');
+    const pairInput = document.getElementById('wa-pair-phone');
+    const cc = ccEl ? ccEl.value : '+234';
+    const typed = pairInput ? pairInput.value.trim() : '';
+    const rawMerchantPhone = (currentDash && currentDash.merchant && currentDash.merchant.phone) || '';
+    const safeMerchantPhone = (rawMerchantPhone.startsWith('google:') || rawMerchantPhone.startsWith('wallet:')) ? '' : rawMerchantPhone;
+    const raw = typed || safeMerchantPhone;
+    if (!raw) return '';
+    const composed = composePhoneWithCountryCode(raw, cc);
+    return composed ? composed.replace(/\D/g, '') : '';
+}
+
+function prefillWaPairPhoneInput(rawPhone) {
+    const pairInput = document.getElementById('wa-pair-phone');
+    const ccEl = document.getElementById('wa-pair-country-code');
+    if (!pairInput || pairInput.value.trim()) return;
+    const clean = String(rawPhone || '').trim();
+    if (!clean || clean.startsWith('google:') || clean.startsWith('wallet:')) return;
+    const digits = clean.replace(/\D/g, '');
+    if (!digits) return;
+    if (ccEl) {
+        const opts = Array.from(ccEl.options || []).map(o => o.value.replace(/\D/g, '')).sort((a, b) => b.length - a.length);
+        const matched = opts.find(code => code && digits.startsWith(code) && digits.length >= code.length + 7);
+        if (matched) {
+            ccEl.value = `+${matched}`;
+            pairInput.value = digits.slice(matched.length);
+            return;
+        }
+    }
+    pairInput.value = clean.startsWith('+') ? clean : digits;
+}
+
 async function copyWaPairingCode() {
     const valEl = document.getElementById('wa-pairing-code-val');
     const code = valEl ? valEl.innerText.trim() : '';
-    if (!code || code === '----') {
+    const rawCode = code.replace(/[^A-Za-z0-9]/g, '');
+    if (!rawCode || code === '----' || code.toLowerCase().includes('generat')) {
         showToast('Generate a pairing code first.', true);
         return;
     }
     try {
         if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(code);
+            await navigator.clipboard.writeText(rawCode);
         }
         showToast(`Copied pairing code: ${code}`);
     } catch (e) {
@@ -3201,6 +3271,10 @@ function updateWaUi(wa, merchant) {
 
     const isLive = Boolean(wa.connected) && (st === 'ONLINE' || st === 'CONNECTED');
     const isReconnecting = !isLive && st === 'RECONNECTING';
+
+    if (isLive || wa.pairing_code || wa.pairing_error || ['STOPPED', 'DISCONNECTED', 'OFFLINE'].includes(st)) {
+        waPairRequestPending = false;
+    }
 
     const wasPending = ['STARTING', 'NEEDS_QR', 'RECONNECTING'].includes(prevWaPairingStatus) && !prevWaConnected;
     const connBanner = document.getElementById('wa-connected-banner');
@@ -3231,9 +3305,9 @@ function updateWaUi(wa, merchant) {
     } else if (isReconnecting) {
         document.getElementById('kpi-wa-msg').innerText = 'Reconnecting WhatsApp socket...';
     } else if (st === 'NEEDS_QR') {
-        document.getElementById('kpi-wa-msg').innerText = 'QR ready to scan';
+        document.getElementById('kpi-wa-msg').innerText = wa.pairing_code ? '8-digit code ready' : 'QR ready to scan';
     } else if (st === 'STARTING') {
-        document.getElementById('kpi-wa-msg').innerText = 'Starting worker...';
+        document.getElementById('kpi-wa-msg').innerText = waPairRequestPending ? 'Generating 8-digit code...' : 'Starting worker...';
     } else if (st === 'DISCONNECTED') {
         document.getElementById('kpi-wa-msg').innerText = 'Disconnected';
     } else {
@@ -3242,7 +3316,7 @@ function updateWaUi(wa, merchant) {
     const engLabel = 'WhatsApp Live';
     document.getElementById('wa-session-key').innerText = `session: ${wa.session_key || 'merchant_' + merchant.id} · ${engLabel}`;
     document.getElementById('wa-bound-name').innerText = merchant.name || '---';
-    document.getElementById('wa-bound-email').innerText = merchant.email || '---';
+    document.getElementById('wa-bound-email').innerText = formatDisplayEmail(merchant.email, '---');
     const rawAcctPhone = String(merchant.phone || '');
     const acctPhoneLabel = (rawAcctPhone.startsWith('google:') || rawAcctPhone.startsWith('wallet:'))
         ? 'Not bound yet'
@@ -3255,10 +3329,7 @@ function updateWaUi(wa, merchant) {
         connPhoneEl.innerText = liveBotPhone || 'Not scanned yet';
     }
 
-    const pairInput = document.getElementById('wa-pair-phone');
-    if (pairInput && !pairInput.value.trim() && rawAcctPhone && !rawAcctPhone.startsWith('google:') && !rawAcctPhone.startsWith('wallet:')) {
-        pairInput.value = rawAcctPhone.replace(/\D/g, '') || rawAcctPhone;
-    }
+    prefillWaPairPhoneInput(rawAcctPhone);
 
     const waWalletEl = document.getElementById('wa-bound-wallet');
     if (waWalletEl) {
@@ -3271,14 +3342,35 @@ function updateWaUi(wa, merchant) {
     const safeWaMsg = String(wa.message || 'Ready').replace(/\b(baileys|selenium)\b/gi, 'WhatsApp bridge');
     document.getElementById('wa-live-status-text').innerText = `Status: ${statusLabel} · ${safeWaMsg}`;
 
+    const pairErrEl = document.getElementById('wa-pair-error');
+    if (pairErrEl) {
+        if (wa.pairing_error && !isLive) {
+            pairErrEl.innerText = wa.pairing_error;
+            pairErrEl.classList.remove('hidden');
+        } else if (!waPairRequestPending) {
+            pairErrEl.innerText = '';
+            pairErrEl.classList.add('hidden');
+        }
+    }
+
     const pairBox = document.getElementById('wa-pairing-code-box');
     const pairVal = document.getElementById('wa-pairing-code-val');
+    const pairCopyBtn = document.getElementById('btn-copy-wa-pair-code');
+    const pairHint = document.getElementById('wa-pairing-code-hint');
     if (pairBox && pairVal) {
         if (wa.pairing_code && !isLive) {
             pairVal.innerText = wa.pairing_code;
+            if (pairCopyBtn) pairCopyBtn.disabled = false;
+            if (pairHint) pairHint.innerText = 'Enter this code in WhatsApp -> Linked Devices -> Link with phone number instead.';
+            pairBox.classList.remove('hidden');
+        } else if (waPairRequestPending && !isLive && (st === 'STARTING' || st === 'NEEDS_QR' || st === 'RECONNECTING')) {
+            pairVal.innerText = 'Generating...';
+            if (pairCopyBtn) pairCopyBtn.disabled = true;
+            if (pairHint) pairHint.innerText = 'Connecting to WhatsApp and confirming your 8-digit code (usually 2-5 seconds)...';
             pairBox.classList.remove('hidden');
         } else {
             pairVal.innerText = '----';
+            if (pairCopyBtn) pairCopyBtn.disabled = true;
             pairBox.classList.add('hidden');
         }
     }
@@ -3297,7 +3389,10 @@ function updateWaUi(wa, merchant) {
         btnStart.classList.toggle('hidden', isRunning);
         btnStart.innerText = isPaired ? 'Resume Session' : 'Launch & Generate QR';
     }
-    if (btnPair) btnPair.disabled = isLive;
+    if (btnPair) {
+        btnPair.disabled = isLive;
+        btnPair.innerText = wa.pairing_code && !isLive ? 'Get New 8-Digit Code' : 'Get 8-Digit Code';
+    }
     if (btnStop) btnStop.classList.toggle('hidden', !isRunning);
     if (btnUnlink) btnUnlink.classList.toggle('hidden', st === 'DISCONNECTED' && !isPaired);
     if (setupSteps) setupSteps.classList.toggle('hidden', isLive);
@@ -3612,17 +3707,23 @@ function exportOrdersCsv() {
 async function handleRegister() {
     const btn = document.getElementById('btn-register');
     return withButtonBusy(btn, async () => {
-        const name = document.getElementById('reg-name').value.trim();
-        const email = document.getElementById('reg-email').value.trim();
+        const name = (document.getElementById('reg-name') ? document.getElementById('reg-name').value : '').trim();
+        const emailEl = document.getElementById('reg-email');
+        const email = emailEl ? emailEl.value.trim() : '';
         const phone = getComposedRegPhone();
-        const password = document.getElementById('reg-password').value;
+        const password = document.getElementById('reg-password') ? document.getElementById('reg-password').value : '';
         const confirmPassword = document.getElementById('reg-password-confirm') ? document.getElementById('reg-password-confirm').value : password;
-        const terms = document.getElementById('reg-terms').checked;
+        const terms = document.getElementById('reg-terms') ? document.getElementById('reg-terms').checked : false;
         const err = document.getElementById('err-register');
 
         setAuthStatusBanner('');
-        if (!name || !email || !phone || !password) {
-            err.innerText = 'Full Name, Email, WhatsApp Phone, and Password are required.';
+        if (!name || !phone || !password) {
+            err.innerText = 'Full Name, Phone Number, and Password are required.';
+            err.classList.remove('hidden');
+            return;
+        }
+        if (phone.replace(/\D/g, '').length < 10) {
+            err.innerText = 'Enter a valid phone number (e.g. 8142397718).';
             err.classList.remove('hidden');
             return;
         }
@@ -3664,7 +3765,7 @@ async function handleRegister() {
             activePage = 'overview';
             await refreshDashboard();
             navigatePage('overview', true);
-            showToast('Account created with Option 1 Easy Wallet! Configure Paystack & WhatsApp QR anytime.');
+            showToast('Account created! Link your WhatsApp number whenever you are ready.');
             maybeOpenNotifOnboardModal();
         } catch (e) {
             err.innerText = e.message;
@@ -3673,181 +3774,15 @@ async function handleRegister() {
     });
 }
 
-async function handleGoogleOAuthRedirectOnBoot() {
-    try {
-        const search = new URLSearchParams(window.location.search || '');
-        const gErr = search.get('google_auth_error');
-        if (gErr) {
-            const msg = gErr === 'not_configured'
-                ? 'Google sign-in is not enabled on this server yet.'
-                : 'Google sign-in did not finish. Try again.';
-            pendingBootAuthNotice = { tab: 'login', msg, isError: true, preserveErrors: false };
-            setAuthStatusBanner(msg, true);
-            search.delete('google_auth_error');
-            const cleanUrl = window.location.pathname + (search.toString() ? `?${search.toString()}` : '');
-            try { history.replaceState({}, '', cleanUrl); } catch (e) {}
-            return;
-        }
-        const rawHash = (window.location.hash || '').replace(/^#/, '');
-        if (!rawHash || !rawHash.includes('access_token=')) return;
-        const hashParams = new URLSearchParams(rawHash);
-        const accessToken = hashParams.get('access_token');
-        if (!accessToken) return;
-        try { history.replaceState({}, '', window.location.pathname + window.location.search); } catch (e) {}
-        const res = await fetch('/api/auth/google', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ supabase_access_token: accessToken, terms_accepted: true }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Google sign-in failed.');
-        if (data.token) {
-            authToken = data.token;
-            localStorage.setItem('hivepay_session_token', authToken);
-        }
-        activePage = (data.merchant && data.merchant.needs_phone_binding) ? 'account' : 'overview';
-        pendingNotifOnboardPrompt = Boolean(data.created);
-        showToast(data.merchant && data.merchant.needs_phone_binding
-            ? 'Signed in with Google! Bind your WhatsApp number below.'
-            : 'Signed in with Google!');
-    } catch (e) {
-        const msg = e && e.message ? e.message : 'Google sign-in failed.';
-        pendingBootAuthNotice = { tab: 'login', msg, isError: true, preserveErrors: false };
-        setAuthStatusBanner(msg, true);
-    }
-}
-
-function bytesToBase64(bytes) {
-    let bin = '';
-    const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
-    for (let i = 0; i < arr.length; i++) {
-        bin += String.fromCharCode(arr[i]);
-    }
-    return btoa(bin);
-}
-
-async function connectWalletAuth(mode = 'login') {
-    const btn = document.getElementById(mode === 'reg' ? 'btn-wallet-register' : 'btn-wallet-login');
-    const errEl = document.getElementById(mode === 'reg' ? 'err-register' : 'err-login');
-    if (errEl) {
-        errEl.classList.add('hidden');
-        errEl.innerText = '';
-    }
-    setAuthStatusBanner('');
-
-    const provider = (typeof window !== 'undefined')
-        ? ((window.phantom && window.phantom.solana) || window.solflare || window.solana || null)
-        : null;
-
-    if (!provider || typeof provider.connect !== 'function' || typeof provider.signMessage !== 'function') {
-        const isMob = typeof navigator !== 'undefined' && /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent || '');
-        setAuthStatusBanner(
-            isMob
-                ? 'No mobile wallet extension found. Opening Solabort Wallet Connect...'
-                : 'No Phantom or Solflare extension found. Opening Wallet Connect...',
-            false
-        );
-        window.location.href = '/connect';
-        return;
-    }
-
-    return withButtonBusy(btn, async () => {
-        try {
-            const resp = await provider.connect();
-            const pkObj = (resp && resp.publicKey) || provider.publicKey;
-            const walletPubkey = pkObj ? pkObj.toString() : '';
-            if (!walletPubkey) throw new Error('Could not read wallet public key.');
-
-            const nRes = await fetch('/api/auth/wallet/nonce', {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ wallet_pubkey: walletPubkey }),
-            });
-            const nData = await nRes.json();
-            if (!nRes.ok || !nData.nonce || !nData.message) {
-                throw new Error(nData.detail || 'Could not start wallet sign-in challenge.');
-            }
-
-            const encodedMsg = new TextEncoder().encode(nData.message);
-            const signed = await provider.signMessage(encodedMsg, 'utf8');
-            const rawSig = (signed && signed.signature) ? signed.signature : signed;
-            const sigB64 = bytesToBase64(rawSig);
-
-            const vRes = await fetch('/api/auth/wallet/verify', {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    wallet_pubkey: walletPubkey,
-                    nonce: nData.nonce,
-                    signature: sigB64,
-                    terms_accepted: true,
-                }),
-            });
-            const vData = await vRes.json();
-            if (!vRes.ok) throw new Error(vData.detail || 'Wallet signature verification failed.');
-
-            authToken = vData.token || '';
-            if (authToken) localStorage.setItem('hivepay_session_token', authToken);
-            activePage = 'overview';
-            await refreshDashboard();
-            navigatePage('overview', true);
-            showToast(vData.created ? 'Solabort wallet account created!' : 'Signed in with Solana wallet!');
-            if (vData.created) {
-                maybeOpenNotifOnboardModal();
-            }
-        } catch (e) {
-            const msg = (e && e.message) ? e.message : 'Wallet sign-in cancelled.';
-            setAuthStatusBanner(msg, true);
-        }
-    });
-}
-
-async function startGoogleAuth(mode = 'reg') {
-    const btn = document.getElementById(mode === 'login' ? 'btn-google-login' : 'btn-google-register');
-    const notEnabledMsg = 'Google sign-in is not enabled on this server yet.';
-
-    ['err-login', 'err-register'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) {
-            el.classList.add('hidden');
-            el.innerText = '';
-        }
-    });
-
-    if (googleAuthConfig && !googleAuthConfig.enabled) {
-        setAuthStatusBanner(notEnabledMsg, true);
-        return;
-    }
-
-    return withButtonBusy(btn, async () => {
-        try {
-            const res = await fetch('/api/auth/google/config', { credentials: 'same-origin' });
-            const cfg = await res.json();
-            googleAuthConfig = cfg;
-            updateGoogleAuthButtons();
-            if (res.ok && cfg && cfg.enabled) {
-                window.location.href = '/api/auth/google/start';
-                return;
-            }
-            setAuthStatusBanner(notEnabledMsg, true);
-        } catch (e) {
-            setAuthStatusBanner('Could not reach Google auth endpoint.', true);
-        }
-    });
-}
-
 async function handleLogin() {
     const btn = document.getElementById('btn-login');
     return withButtonBusy(btn, async () => {
-        const identifier = document.getElementById('login-identifier').value.trim();
-        const password = document.getElementById('login-password').value;
+        const identifier = getComposedLoginIdentifier();
+        const password = document.getElementById('login-password') ? document.getElementById('login-password').value : '';
         const err = document.getElementById('err-login');
         setAuthStatusBanner('');
         if (!identifier || !password) {
-            err.innerText = 'Enter your email/phone and password.';
+            err.innerText = 'Enter your phone number and password.';
             err.classList.remove('hidden');
             return;
         }
@@ -4206,21 +4141,33 @@ async function startMyWhatsAppSession() {
 async function requestWhatsAppPairCode() {
     waReverifyHold = null;
     const btn = document.getElementById('btn-wa-pair-code');
+    const pairErrEl = document.getElementById('wa-pair-error');
+    if (pairErrEl) {
+        pairErrEl.innerText = '';
+        pairErrEl.classList.add('hidden');
+    }
     return withButtonBusy(btn, async () => {
         try {
             applyEngineCardsUi('baileys');
-            const pairInput = document.getElementById('wa-pair-phone');
-            const typedPhone = pairInput ? pairInput.value.trim() : '';
-            const rawMerchantPhone = (currentDash && currentDash.merchant && currentDash.merchant.phone) || '';
-            const safeMerchantPhone = (rawMerchantPhone.startsWith('google:') || rawMerchantPhone.startsWith('wallet:')) ? '' : rawMerchantPhone;
-            const targetPhone = typedPhone || safeMerchantPhone;
+            const targetPhone = getComposedWaPairPhone();
+            if (!targetPhone || targetPhone.length < 10) {
+                const msg = 'Enter a valid WhatsApp phone number (e.g. 8142397718 with +234 selected).';
+                if (pairErrEl) {
+                    pairErrEl.innerText = msg;
+                    pairErrEl.classList.remove('hidden');
+                }
+                showToast(msg, true);
+                return;
+            }
+            waPairRequestPending = true;
             const res = await apiFetch('/api/dashboard/whatsapp/pair-code', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ phone: targetPhone }),
+                body: JSON.stringify({ phone: `+${targetPhone}` }),
             });
             const data = await res.json();
             if (res.status === 403) {
+                waPairRequestPending = false;
                 showToast(data.detail || 'Merchant license required.', true);
                 await refreshDashboard();
                 return;
@@ -4231,8 +4178,13 @@ async function requestWhatsAppPairCode() {
                 updateWaUi(data.whatsapp_session, currentDash.merchant);
             }
             startWhatsAppPolling();
-            showToast('Requesting 8-digit WhatsApp pairing code...');
+            showToast(`Requesting 8-digit WhatsApp code for +${targetPhone}...`);
         } catch (e) {
+            waPairRequestPending = false;
+            if (pairErrEl) {
+                pairErrEl.innerText = e.message;
+                pairErrEl.classList.remove('hidden');
+            }
             showToast(e.message, true);
         }
     });
@@ -4327,7 +4279,7 @@ function startWhatsAppPolling() {
     if (waPollTimer || !hasMerchantAccess(currentDash)) return;
     waPollTimer = setInterval(() => {
         const waSt = ((currentDash && currentDash.whatsapp_session && currentDash.whatsapp_session.status) || '').toUpperCase();
-        const waPending = waSt === 'STARTING' || waSt === 'NEEDS_QR';
+        const waPending = waSt === 'STARTING' || waSt === 'NEEDS_QR' || waSt === 'RECONNECTING' || waPairRequestPending;
         if (!dashboardStreamConnected || waPending) {
             pollMyWhatsAppStatus(false);
         }
@@ -4689,7 +4641,7 @@ function populateAccountProfileForm(m, forceReset = false) {
     );
     if (!keepActiveEdits || !nameEl.value) {
         if (nameEl) nameEl.value = m.name || '';
-        if (emailEl) emailEl.value = m.email || '';
+        if (emailEl) emailEl.value = formatDisplayEmail(m.email, '');
         if (phoneEl) phoneEl.value = needsPhone ? '' : (m.phone || '');
     }
     if (curPwEl) {

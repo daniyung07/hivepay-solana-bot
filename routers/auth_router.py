@@ -44,7 +44,7 @@ router = APIRouter()
 
 class RegisterMerchantRequest(BaseModel):
     name: str
-    email: str
+    email: Optional[str] = ""
     phone: str
     password: str
     wallet: Optional[str] = ""
@@ -349,7 +349,7 @@ def api_register_merchant(req: RegisterMerchantRequest, request: Request):
     enforce_rate_limit(
         request,
         action="register",
-        subject=req.email,
+        subject=(req.phone or req.email or "anon"),
         per_subject_limit=10,
         per_ip_limit=30,
         window_seconds=60,
@@ -367,7 +367,7 @@ def api_register_merchant(req: RegisterMerchantRequest, request: Request):
         )
         acct = solana_db.register_merchant(
             name=req.name,
-            email=req.email,
+            email=(req.email or "").strip(),
             phone=req.phone,
             password=req.password,
             wallet=clean_req_wallet,
@@ -468,7 +468,7 @@ def api_forgot_password(req: ForgotPasswordRequest, request: Request):
     )
     clean_ident = (req.identifier or "").strip()
     if not clean_ident:
-        raise HTTPException(status_code=400, detail="Enter your registered email or phone number.")
+        raise HTTPException(status_code=400, detail="Enter your registered phone number.")
     try:
         res = solana_db.create_password_reset_code(clean_ident)
         logger.warning(
