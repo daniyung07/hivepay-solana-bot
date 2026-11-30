@@ -28,6 +28,7 @@ let confirmModalCallback = null;
 let confirmModalLastFocus = null;
 let authModalLastFocus = null;
 let pendingBootAuthNotice = null;
+let pendingPostAuthPage = '';
 let activePreviewScenario = 'buy';
 let dirtyOptions = false;
 let dirtyPaystack = false;
@@ -587,6 +588,14 @@ function getPublicPreviewHost() {
     return 'https://solabort.vercel.app';
 }
 
+function openAuthForPage(pageKey, defaultTab = 'reg', label = '') {
+    pendingPostAuthPage = PAGE_MAP[pageKey] ? pageKey : '';
+    openAuthModal(defaultTab === 'login' ? 'login' : 'reg');
+    if (label && typeof setAuthStatusBanner === 'function') {
+        setAuthStatusBanner(`Sign in or create a free account to jump straight to ${label}.`, false);
+    }
+}
+
 function getPreviewScenarios() {
     const origin = getPublicPreviewHost();
     const clusterLabel = runtimeInfo && runtimeInfo.is_devnet === false ? 'Mainnet' : 'Devnet';
@@ -596,6 +605,18 @@ function getPreviewScenarios() {
             title: 'Paystack Checkout Ready',
             body: 'Pay ₦9,350 via Paystack (OPay, Bank Transfer, or Card) to receive 0.1 SOL straight into your wallet.',
             meta: `Ref: sol_buy_8421 · Instant Verify · ${clusterLabel}`,
+        },
+        swap: {
+            command: '!swap 0.5 SOL to USDC',
+            title: 'Jupiter Coin Swap Quote',
+            body: '0.5 SOL converts to ~35.15 USDC via Jupiter aggregator (SOL, USDC, USDT, BONK, JUP, WIF supported).',
+            meta: `Jupiter API · ${clusterLabel} · Live Quote`,
+        },
+        sell: {
+            command: '!sell 0.5 09134105732 OPay',
+            title: 'SOL to Naira Bank Cashout',
+            body: 'Received 0.5 SOL on-chain. Verified OPay account 09134105732 and queued ₦45,400 payout via Paystack Transfers.',
+            meta: `Sell Order #1 · OPay · ${clusterLabel}`,
         },
         balance: {
             command: 'Check my balance',
@@ -618,7 +639,7 @@ function getPreviewScenarios() {
         help: {
             command: 'What can you do?',
             title: 'Solabort Chat Guide',
-            body: 'Buy SOL with Naira via Paystack, send SOL or USDC in chat, check balance/stock, fund from Phantom, or create bounties.',
+            body: 'Buy SOL with Naira via Paystack, swap SOL to USDC/BONK/JUP, sell SOL to Nigerian banks, send SOL/USDC in chat, or create bounties.',
             meta: `WhatsApp Bot · ${clusterLabel}`,
         },
     };
@@ -2243,10 +2264,15 @@ function showLoggedOut(bannerMsg = '', optsOrIsError = false) {
     if (brandTitle) brandTitle.innerText = 'Solabort';
 
     const guestBadge = document.getElementById('nav-guest-badge');
+    const landingNav = document.getElementById('nav-landing-links');
     const userBadge = document.getElementById('nav-user-badge');
     if (guestBadge) {
         guestBadge.classList.remove('hidden');
         guestBadge.style.display = '';
+    }
+    if (landingNav) {
+        landingNav.classList.remove('hidden');
+        landingNav.style.display = '';
     }
     if (userBadge) {
         userBadge.classList.add('hidden');
@@ -3255,10 +3281,15 @@ function renderDashboard(data) {
     vDash.classList.add('flex');
 
     const guestBadge = document.getElementById('nav-guest-badge');
+    const landingNav = document.getElementById('nav-landing-links');
     const userBadge = document.getElementById('nav-user-badge');
     if (guestBadge) {
         guestBadge.classList.add('hidden');
         guestBadge.style.display = 'none';
+    }
+    if (landingNav) {
+        landingNav.classList.add('hidden');
+        landingNav.style.display = 'none';
     }
     if (userBadge) {
         userBadge.classList.remove('hidden');
@@ -4053,9 +4084,11 @@ async function handleRegister() {
             if (authToken) localStorage.setItem('hivepay_session_token', authToken);
             document.getElementById('reg-password').value = '';
             if (document.getElementById('reg-password-confirm')) document.getElementById('reg-password-confirm').value = '';
-            activePage = 'overview';
+            const targetPage = (pendingPostAuthPage && PAGE_MAP[pendingPostAuthPage]) ? pendingPostAuthPage : 'overview';
+            pendingPostAuthPage = '';
+            activePage = targetPage;
             await refreshDashboard();
-            navigatePage('overview', true);
+            navigatePage(targetPage, true);
             showToast('Account created! Link your WhatsApp number whenever you are ready.');
             maybeOpenNotifOnboardModal();
         } catch (e) {
@@ -4091,8 +4124,11 @@ async function handleLogin() {
             authToken = data.token || '';
             if (authToken) localStorage.setItem('hivepay_session_token', authToken);
             document.getElementById('login-password').value = '';
-            activePage = resolvePageFromPath();
+            const targetPage = (pendingPostAuthPage && PAGE_MAP[pendingPostAuthPage]) ? pendingPostAuthPage : resolvePageFromPath();
+            pendingPostAuthPage = '';
+            activePage = targetPage;
             await refreshDashboard();
+            if (targetPage !== 'overview') navigatePage(targetPage, true);
             showToast('Signed in cleanly to your isolated workspace.');
         } catch (e) {
             err.innerText = e.message;

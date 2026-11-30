@@ -98,6 +98,7 @@ body {
 
 /* Anti-FOUC Boot State (shows dashboard app shell instead of auth or landing flash) */
 html.hp-boot-authed #view-landing,
+html.hp-boot-authed #nav-landing-links,
 html.hp-boot-authed #auth-modal,
 html.hp-boot-authed #view-auth {
     display: none;
@@ -1700,6 +1701,7 @@ html.dark .hp-phone-frame {
 .hp-status-inline.hidden,
 .hp-link-subtle.hidden,
 .hp-mobile-backdrop.hidden,
+.hp-landing-nav.hidden,
 .hp-modal-backdrop.hidden {
     display: none;
 }
@@ -2413,6 +2415,7 @@ html.dark .hp-wallet-connect-btn:hover:not(:disabled) {
     flex-direction: column;
     gap: 1rem;
     padding-top: 0.5rem;
+    scroll-margin-top: 4.5rem;
 }
 
 .hp-landing-faq-head {
@@ -2479,6 +2482,238 @@ html.dark .hp-wallet-connect-btn:hover:not(:disabled) {
     white-space: nowrap;
 }
 
+/* Guest Top Header Navigation & Hero Quick-Start Tour */
+.hp-landing-nav {
+    display: none;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+@media (min-width: 768px) {
+    .hp-landing-nav {
+        display: flex;
+    }
+}
+
+.hp-landing-nav.hidden {
+    display: none;
+}
+
+.hp-landing-nav-link {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.375rem 0.75rem;
+    border-radius: 0.5rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--hp-text-secondary);
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+.hp-landing-nav-link:hover {
+    background-color: var(--hp-surface-subtle);
+    color: var(--hp-text);
+}
+
+.hp-hero-tour {
+    width: 100%;
+    max-width: 34rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.75rem 0.875rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--hp-border);
+    background-color: var(--hp-surface);
+    box-shadow: var(--hp-shadow);
+}
+
+.hp-hero-tour-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    color: var(--hp-text-muted);
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+}
+
+.hp-hero-tour-steps {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+}
+
+.hp-hero-tour-step {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.4375rem 0.625rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--hp-border);
+    background-color: var(--hp-surface-subtle);
+    color: var(--hp-text);
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+    min-width: 0;
+    transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.hp-hero-tour-step:hover {
+    border-color: var(--hp-accent-border);
+    background-color: var(--hp-accent-soft);
+}
+
+.hp-hero-tour-num {
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 9999px;
+    background-color: var(--hp-accent-soft);
+    border: 1px solid var(--hp-accent-border);
+    color: var(--hp-accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+.hp-hero-tour-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.hp-landing-section {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    scroll-margin-top: 4.5rem;
+}
+
+.hp-guide-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+}
+
+.hp-guide-card {
+    padding: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.hp-guide-step-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.hp-guide-step-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.1875rem 0.5rem;
+    border-radius: 9999px;
+    background-color: var(--hp-accent-soft);
+    border: 1px solid var(--hp-accent-border);
+    color: var(--hp-accent);
+    font-size: 0.6875rem;
+    font-weight: 700;
+}
+
+.hp-guide-title {
+    font-size: 0.9375rem;
+    font-weight: 700;
+    color: var(--hp-text);
+    line-height: 1.3;
+}
+
+.hp-guide-desc {
+    font-size: 0.75rem;
+    line-height: 1.55;
+    color: var(--hp-text-secondary);
+}
+
+.hp-appmap-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.875rem;
+}
+
+.hp-appmap-card {
+    padding: 1rem 1.125rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.625rem;
+    text-align: left;
+    cursor: pointer;
+    width: 100%;
+    transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.hp-appmap-card:hover {
+    border-color: var(--hp-accent-border);
+    background-color: var(--hp-surface-subtle);
+}
+
+.hp-appmap-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.hp-appmap-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.125rem 0.5rem;
+    border-radius: 0.375rem;
+    border: 1px solid var(--hp-border);
+    background-color: var(--hp-surface-subtle);
+    color: var(--hp-text-muted);
+    font-size: 0.6875rem;
+    font-weight: 600;
+}
+
+.hp-appmap-cta {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--hp-link-primary);
+}
+
+@media (min-width: 640px) {
+    .hp-hero-tour-steps {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .hp-appmap-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 768px) {
+    .hp-guide-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 1024px) {
+    .hp-appmap-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
 /* Atomic Theme Switch Guard (prevents staggered white-on-white frame flash) */
 html.hp-theme-switching *,
 html.hp-theme-switching *::before,
@@ -2493,6 +2728,9 @@ html.hp-theme-switching .hp-faq-ref-chip,
 html.hp-theme-switching .hp-phone-frame,
 html.hp-theme-switching .hp-faq-item,
 html.hp-theme-switching .hp-link-subtle,
-html.hp-theme-switching .hp-tx-link {
+html.hp-theme-switching .hp-tx-link,
+html.hp-theme-switching .hp-landing-nav-link,
+html.hp-theme-switching .hp-hero-tour-step,
+html.hp-theme-switching .hp-appmap-card {
     transition-duration: 0ms;
 }

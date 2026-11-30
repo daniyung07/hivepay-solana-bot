@@ -23,8 +23,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/tailwind.min.css?v=4.7">
-    <link rel="stylesheet" href="/static/portal.css?v=4.7">
-    <script src="/static/portal.js?v=4.8" defer></script>
+    <link rel="stylesheet" href="/static/portal.css?v=4.8">
+    <script src="/static/portal.js?v=4.9" defer></script>
 </head>
 <body class="min-h-screen antialiased">
 
@@ -51,6 +51,13 @@
                     <span id="header-cluster-badge" class="mono text-[11px] font-medium shrink-0 whitespace-nowrap hp-text-muted">Devnet</span>
                 </div>
             </div>
+
+            <nav id="nav-landing-links" class="hp-landing-nav" aria-label="Landing Navigation">
+                <a href="#landing-guide" class="hp-landing-nav-link">How It Works</a>
+                <a href="#landing-app-map" class="hp-landing-nav-link">Explore App</a>
+                <a href="#landing-phone-preview" onclick="event.preventDefault(); focusWhatsAppPreview();" class="hp-landing-nav-link">Chat Demo</a>
+                <a href="#landing-faq" class="hp-landing-nav-link">Q&amp;A</a>
+            </nav>
 
             <div class="flex items-center gap-2 shrink-0">
                 <div id="telemetry-strip" class="flex items-center gap-2 px-2 py-1 text-xs hp-text-secondary">
@@ -152,13 +159,33 @@
                             class="btn-snap hp-btn-secondary hp-hero-cta">
                             <span>Sign In / Create Account</span>
                         </button>
-                        <a href="#landing-faq" class="hp-link-subtle text-xs px-1 py-1">
-                            Read Q&amp;A &darr;
+                        <a href="#landing-guide" class="hp-link-subtle text-xs px-1 py-1">
+                            How to Navigate &darr;
                         </a>
+                    </div>
+                    <div id="hero-nav-guide" class="hp-hero-tour" aria-label="Quick start navigation guide">
+                        <div class="hp-hero-tour-head">
+                            <span>Start Here &middot; 3 Steps to Use Solabort</span>
+                            <a href="#landing-app-map" class="hp-link-subtle text-[11px]">See All Tabs &rarr;</a>
+                        </div>
+                        <div class="hp-hero-tour-steps">
+                            <button type="button" onclick="openAuthForPage('overview', 'reg', 'Account & Wallet')" class="btn-snap hp-hero-tour-step">
+                                <span class="mono hp-hero-tour-num">1</span>
+                                <span class="hp-hero-tour-label">Create Account</span>
+                            </button>
+                            <button type="button" onclick="openAuthForPage('transfers', 'reg', 'Deposit, Swap & Sell to Bank')" class="btn-snap hp-hero-tour-step">
+                                <span class="mono hp-hero-tour-num">2</span>
+                                <span class="hp-hero-tour-label">Fund, Swap &amp; Sell</span>
+                            </button>
+                            <button type="button" onclick="openAuthForPage('whatsapp', 'reg', 'WhatsApp QR & Pairing')" class="btn-snap hp-hero-tour-step">
+                                <span class="mono hp-hero-tour-num">3</span>
+                                <span class="hp-hero-tour-label">Pair WhatsApp</span>
+                            </button>
+                        </div>
                     </div>
                     <div class="hp-hero-highlights">
                         <span class="hp-hero-highlight-item"><span class="hp-dot hp-dot-accent"></span>Free personal &amp; P2P web transfers</span>
-                        <span class="hp-hero-highlight-item"><span class="hp-dot hp-dot-accent"></span>OPay, PalmPay &amp; 200+ Nigerian banks</span>
+                        <span class="hp-hero-highlight-item"><span class="hp-dot hp-dot-accent"></span>Swap SOL &harr; USDC/BONK/JUP &amp; cash out to Naira</span>
                         <span class="hp-hero-highlight-item"><span class="hp-dot hp-dot-accent"></span>Easy Wallet or Self-Custody Phantom</span>
                     </div>
                 </div>
@@ -180,6 +207,8 @@
                         </div>
                         <div class="hp-wa-pills" role="tablist" aria-label="Sample WhatsApp messages">
                             <button type="button" class="hp-wa-pill hp-wa-pill-active hp-preview-pill-active" data-preview-scenario="buy" aria-pressed="true" onclick="selectPreviewScenario('buy')">Buy 0.1 SOL</button>
+                            <button type="button" class="hp-wa-pill" data-preview-scenario="swap" aria-pressed="false" onclick="selectPreviewScenario('swap')">Swap SOL</button>
+                            <button type="button" class="hp-wa-pill" data-preview-scenario="sell" aria-pressed="false" onclick="selectPreviewScenario('sell')">Sell to Bank</button>
                             <button type="button" class="hp-wa-pill" data-preview-scenario="balance" aria-pressed="false" onclick="selectPreviewScenario('balance')">Balance</button>
                             <button type="button" class="hp-wa-pill" data-preview-scenario="send" aria-pressed="false" onclick="selectPreviewScenario('send')">Send SOL</button>
                             <button type="button" class="hp-wa-pill" data-preview-scenario="faucet" aria-pressed="false" onclick="selectPreviewScenario('faucet')">Test SOL</button>
@@ -216,9 +245,142 @@
                 <div class="hp-card hp-metric-card">
                     <div class="mono tabular-nums hp-metric-value">3 Rails</div>
                     <div class="hp-metric-label">SOL, USDC &amp; NGN</div>
-                    <p class="hp-metric-desc">Fund from Phantom or Paystack and settle to OPay or any Nigerian bank.</p>
+                    <p class="hp-metric-desc">Fund from Phantom or Paystack, swap coins, and settle to any Nigerian bank.</p>
                 </div>
             </div>
+
+            <!-- How to Navigate & Use Solabort (3 Clear Steps) -->
+            <section id="landing-guide" class="hp-landing-section" aria-labelledby="landing-guide-heading">
+                <div class="hp-landing-faq-head">
+                    <div>
+                        <h2 id="landing-guide-heading" class="hp-landing-faq-title">How to Navigate Solabort</h2>
+                        <p class="hp-landing-faq-sub">Follow these three steps from sign-up to live Solana transfers, coin swaps, and WhatsApp automation.</p>
+                    </div>
+                    <button type="button" onclick="openAuthForPage('overview', 'reg', 'Account & Wallet')" class="btn-snap hp-btn-primary h-8 px-3 text-xs">
+                        Start Step 1 Free &rarr;
+                    </button>
+                </div>
+
+                <div class="hp-guide-grid">
+                    <div class="hp-card hp-guide-card">
+                        <div class="hp-guide-step-row">
+                            <span class="mono hp-guide-step-badge">STEP 01</span>
+                            <span class="mono text-[11px] hp-text-muted">Wallet Tab</span>
+                        </div>
+                        <h3 class="hp-guide-title">Create Account &amp; Choose Wallet</h3>
+                        <p class="hp-guide-desc">Sign up free with your phone or email. Start immediately with an automatic Easy Wallet, or switch to your own Phantom / Solflare address under Wallet.</p>
+                        <div class="hp-faq-refs">
+                            <button type="button" onclick="openAuthForPage('wallet', 'reg', 'Wallet Setup')" class="hp-faq-ref-chip">Go to Wallet Setup &rarr;</button>
+                        </div>
+                    </div>
+
+                    <div class="hp-card hp-guide-card">
+                        <div class="hp-guide-step-row">
+                            <span class="mono hp-guide-step-badge">STEP 02</span>
+                            <span class="mono text-[11px] hp-text-muted">Deposit &amp; Withdraw Tab</span>
+                        </div>
+                        <h3 class="hp-guide-title">Buy SOL, Swap Coins, or Cash Out</h3>
+                        <p class="hp-guide-desc">Open Deposit &amp; Withdraw to fund via Paystack or Phantom, swap SOL with USDC, USDT, BONK, JUP, or WIF via Jupiter, or sell SOL straight to OPay and Nigerian banks.</p>
+                        <div class="hp-faq-refs">
+                            <button type="button" onclick="openAuthForPage('transfers', 'reg', 'Deposit, Swap & Sell to Bank')" class="hp-faq-ref-chip">Open Swap &amp; Bank Cashout &rarr;</button>
+                        </div>
+                    </div>
+
+                    <div class="hp-card hp-guide-card">
+                        <div class="hp-guide-step-row">
+                            <span class="mono hp-guide-step-badge">STEP 03</span>
+                            <span class="mono text-[11px] hp-text-muted">Try Bot &amp; WhatsApp QR</span>
+                        </div>
+                        <h3 class="hp-guide-title">Test Commands &amp; Pair WhatsApp</h3>
+                        <p class="hp-guide-desc">Practice commands safely inside Try Bot, then open WhatsApp QR to link your phone using an 8-digit pairing code or desktop QR scan.</p>
+                        <div class="hp-faq-refs">
+                            <button type="button" onclick="openAuthForPage('playground', 'reg', 'Interactive Bot Playground')" class="hp-faq-ref-chip">Try Bot in Browser &rarr;</button>
+                            <button type="button" onclick="focusWhatsAppPreview(); selectPreviewScenario('swap');" class="hp-faq-ref-chip">Preview Chat &uarr;</button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Interactive App Directory: Where Everything Lives After Sign In -->
+            <section id="landing-app-map" class="hp-landing-section" aria-labelledby="landing-appmap-heading">
+                <div class="hp-landing-faq-head">
+                    <div>
+                        <h2 id="landing-appmap-heading" class="hp-landing-faq-title">Inside the App &middot; Where Everything Lives</h2>
+                        <p class="hp-landing-faq-sub">Click any workspace section below to sign in and jump straight to that tab.</p>
+                    </div>
+                    <button type="button" onclick="openAuthModal('login')" class="btn-snap hp-btn-secondary h-8 px-3 text-xs">
+                        Sign In to Dashboard &rarr;
+                    </button>
+                </div>
+
+                <div class="hp-appmap-grid">
+                    <button type="button" onclick="openAuthForPage('overview', 'login', 'Home Overview')" class="btn-snap hp-card hp-appmap-card">
+                        <div class="space-y-1.5">
+                            <div class="hp-appmap-top">
+                                <span class="hp-guide-title">Home Overview</span>
+                                <span class="mono hp-appmap-tag">Free</span>
+                            </div>
+                            <p class="hp-guide-desc">View live SOL and USDC balances, daily conversion rate, launch checklist, and recent order activity.</p>
+                        </div>
+                        <span class="hp-appmap-cta">Open Home &rarr;</span>
+                    </button>
+
+                    <button type="button" onclick="openAuthForPage('transfers', 'login', 'Deposit, Swap & Sell to Bank')" class="btn-snap hp-card hp-appmap-card">
+                        <div class="space-y-1.5">
+                            <div class="hp-appmap-top">
+                                <span class="hp-guide-title">Deposit, Swap &amp; Sell to Bank</span>
+                                <span class="mono hp-appmap-tag">Free</span>
+                            </div>
+                            <p class="hp-guide-desc">Buy SOL with Paystack, deposit from Phantom, swap tokens via Jupiter, withdraw SOL, or sell to Nigerian banks.</p>
+                        </div>
+                        <span class="hp-appmap-cta">Open Deposit &amp; Withdraw &rarr;</span>
+                    </button>
+
+                    <button type="button" onclick="openAuthForPage('playground', 'login', 'Try Bot Playground')" class="btn-snap hp-card hp-appmap-card">
+                        <div class="space-y-1.5">
+                            <div class="hp-appmap-top">
+                                <span class="hp-guide-title">Try Bot Playground</span>
+                                <span class="mono hp-appmap-tag">Free</span>
+                            </div>
+                            <p class="hp-guide-desc">Test WhatsApp commands like !buy, !send, !swap, and !sell right inside your browser before going live.</p>
+                        </div>
+                        <span class="hp-appmap-cta">Open Try Bot &rarr;</span>
+                    </button>
+
+                    <button type="button" onclick="openAuthForPage('whatsapp', 'login', 'WhatsApp QR & Pairing')" class="btn-snap hp-card hp-appmap-card">
+                        <div class="space-y-1.5">
+                            <div class="hp-appmap-top">
+                                <span class="hp-guide-title">WhatsApp QR &amp; Pairing</span>
+                                <span class="mono hp-appmap-tag">Merchant</span>
+                            </div>
+                            <p class="hp-guide-desc">Link your WhatsApp number via 8-digit mobile pairing code or desktop QR code to automate customer chats.</p>
+                        </div>
+                        <span class="hp-appmap-cta">Open WhatsApp Setup &rarr;</span>
+                    </button>
+
+                    <button type="button" onclick="openAuthForPage('paystack', 'login', 'Paystack & Bank Settlement')" class="btn-snap hp-card hp-appmap-card">
+                        <div class="space-y-1.5">
+                            <div class="hp-appmap-top">
+                                <span class="hp-guide-title">Paystack &amp; Bank Payouts</span>
+                                <span class="mono hp-appmap-tag">Merchant</span>
+                            </div>
+                            <p class="hp-guide-desc">Connect your own Paystack key, configure T+1 settlements across 200+ Nigerian banks, or use manual bank lock.</p>
+                        </div>
+                        <span class="hp-appmap-cta">Open Paystack &amp; Bank &rarr;</span>
+                    </button>
+
+                    <button type="button" onclick="openAuthForPage('options', 'login', 'Bot Options & Pricing')" class="btn-snap hp-card hp-appmap-card">
+                        <div class="space-y-1.5">
+                            <div class="hp-appmap-top">
+                                <span class="hp-guide-title">Bot Options &amp; Pricing</span>
+                                <span class="mono hp-appmap-tag">Merchant</span>
+                            </div>
+                            <p class="hp-guide-desc">Set your custom USD/NGN rate, shop display name, command switches, voice replies, and desktop alerts.</p>
+                        </div>
+                        <span class="hp-appmap-cta">Open Bot Options &rarr;</span>
+                    </button>
+                </div>
+            </section>
 
             <!-- Public Referencing Q&A Section (Accessible Without Signing In) -->
             <section id="landing-faq" class="hp-landing-faq" aria-labelledby="landing-faq-heading">
@@ -288,6 +450,20 @@
                         <p class="mt-2 hp-text-secondary leading-relaxed">
                             <strong>On Phone (no camera needed):</strong> Switch to the <strong>Mobile (8-Digit Code)</strong> tab on <strong>WhatsApp QR</strong>, enter your number, tap <strong>Get 8-Digit Code</strong>, and enter it inside WhatsApp &rarr; Linked Devices &rarr; Link with phone number instead. <strong>On Desktop:</strong> Open <strong>Desktop (QR Code)</strong>, click <strong>Launch &amp; Generate QR</strong>, and scan with your phone.
                         </p>
+                    </details>
+
+                    <details class="hp-faq-item py-4">
+                        <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold hp-text select-none">
+                            <span>Can I swap SOL to other coins or sell SOL straight to my Nigerian bank?</span>
+                            <svg class="hp-faq-chevron h-4 w-4 shrink-0 hp-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+                        </summary>
+                        <p class="mt-2 hp-text-secondary leading-relaxed">
+                            Yes. Under <strong>Deposit &amp; Withdraw &rarr; Swap Coins &amp; Sell to Naira</strong> (or on WhatsApp), you can get live Jupiter quotes and swap <code class="mono">SOL</code> with <code class="mono">USDC</code>, <code class="mono">USDT</code>, <code class="mono">BONK</code>, <code class="mono">JUP</code>, or <code class="mono">WIF</code> using <code class="mono">!swap 0.5 SOL to USDC</code>. To cash out to Naira, enter your 10-digit account number and bank (OPay, PalmPay, Kuda, GTBank, Access, and 200+ banks) or send <code class="mono">!sell 0.5 09134105732 OPay</code> in WhatsApp chat.
+                        </p>
+                        <div class="hp-faq-refs">
+                            <button type="button" onclick="openAuthForPage('transfers', 'login', 'Swap Coins & Sell to Naira')" class="hp-faq-ref-chip">Open Swap &amp; Bank Cashout &rarr;</button>
+                            <button type="button" onclick="focusWhatsAppPreview(); selectPreviewScenario('sell');" class="hp-faq-ref-chip">See WhatsApp Sell Preview &uarr;</button>
+                        </div>
                     </details>
 
                     <details class="hp-faq-item py-4">
