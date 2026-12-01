@@ -610,10 +610,10 @@ function getPreviewScenarios() {
             meta: `Ref: sol_buy_8421 · Instant Verify · ${clusterLabel}`,
         },
         swap: {
-            command: '!swap 0.5 SOL to USDC',
+            command: '!swap 0.5 SOL to JTO',
             title: 'Jupiter Coin Swap Quote',
-            body: '0.5 SOL converts to ~35.15 USDC via Jupiter aggregator (SOL, USDC, USDT, BONK, JUP, WIF supported).',
-            meta: `Jupiter API · ${clusterLabel} · Live Quote`,
+            body: 'Swap 36+ verified coins (SOL, USDC, BTC, ETH, BONK, JUP, WIF, JTO, PENGU, TRUMP...) or any pasted SPL mint via Jupiter.',
+            meta: `Jupiter API · ${clusterLabel} · Send !tokens for full list`,
         },
         sell: {
             command: '!sell 0.5 09134105732 OPay',
@@ -6415,6 +6415,20 @@ async function loadConvertMeta() {
         if (pill) {
             pill.innerText = data.live_swap_ready ? 'Jupiter Mainnet' : 'Jupiter Quote';
         }
+        const tokens = Array.isArray(data.tokens) ? data.tokens : [];
+        const fromSel = document.getElementById('swap-from-token');
+        const toSel = document.getElementById('swap-to-token');
+        if (tokens.length && fromSel && toSel) {
+            const prevFrom = fromSel.value || 'SOL';
+            const prevTo = toSel.value || 'USDC';
+            const optsHtml = tokens.map(
+                t => `<option value="${escapeHtml(t.symbol)}">${escapeHtml(t.symbol)} (${escapeHtml(t.name)})</option>`
+            ).join('');
+            fromSel.innerHTML = optsHtml;
+            toSel.innerHTML = optsHtml;
+            fromSel.value = tokens.some(t => t.symbol === prevFrom) ? prevFrom : 'SOL';
+            toSel.value = tokens.some(t => t.symbol === prevTo) ? prevTo : 'USDC';
+        }
         const banks = Array.isArray(data.banks) ? data.banks : [];
         if (banks.length && sel.options.length <= 1) {
             sel.innerHTML = '<option value="">Select bank...</option>' + banks.map(
@@ -6442,7 +6456,8 @@ async function fetchSwapQuote() {
     const box = document.getElementById('swap-quote-preview');
     const amount = parseFloat((document.getElementById('swap-amount') || {}).value || '0');
     const from_token = (document.getElementById('swap-from-token') || {}).value || 'SOL';
-    const to_token = (document.getElementById('swap-to-token') || {}).value || 'USDC';
+    const customMint = ((document.getElementById('swap-custom-to-mint') || {}).value || '').trim();
+    const to_token = customMint || ((document.getElementById('swap-to-token') || {}).value || 'USDC');
     if (!Number.isFinite(amount) || amount <= 0) {
         showToast('Enter a valid amount to swap.', true);
         return;
@@ -6477,7 +6492,8 @@ async function executeCoinSwap() {
     const out = document.getElementById('swap-result');
     const amount = parseFloat((document.getElementById('swap-amount') || {}).value || '0');
     const from_token = (document.getElementById('swap-from-token') || {}).value || 'SOL';
-    const to_token = (document.getElementById('swap-to-token') || {}).value || 'USDC';
+    const customMint = ((document.getElementById('swap-custom-to-mint') || {}).value || '').trim();
+    const to_token = customMint || ((document.getElementById('swap-to-token') || {}).value || 'USDC');
     if (!Number.isFinite(amount) || amount <= 0) {
         showToast('Enter a valid amount to swap.', true);
         return;

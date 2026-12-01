@@ -15,6 +15,7 @@ from google import genai
 from google.genai import types
 
 from config import GEMINI_API_KEYS
+import swap_engine
 
 logger = logging.getLogger("SolanaAI")
 logger.setLevel(logging.INFO)
@@ -29,13 +30,13 @@ AVAILABLE_MODELS = [
 
 VALID_COMMAND_PREFIXES = (
     "!start", "!help", "!balance", "!buy", "!price", "!paid", "!send", "!pollar", "!usdc",
-    "!deposit", "!fund", "!withdraw", "!swap", "!convert", "!sell", "!payout",
+    "!deposit", "!fund", "!withdraw", "!swap", "!convert", "!tokens", "!coins", "!sell", "!payout",
     "!bounty", "!done", "!bounties", "!orders", "!requests", "!cancel",
     "!wallet", "!connect", "!verify", "!stock",
 )
 
 _COMMERCIAL_GATE_RE = re.compile(
-    r"(?i)\b(?:buy|wan\s+buy|make\s+i\s+buy|sell|swap|convert|exchange|cash\s*out|offramp|payout|sol(?:ana)?|usdc|usdt|bonk|jup|wif|price|rate|naira|ngn|discount|reduce|last\s+price|how\s+much(?:\s+be)?|cost|cheap|deal|pay|order|send|dash\s+me|transfer|wallet|abeg|wetin\s+dey\s+sup|how\s+far|bounty|bounties|escrow|confirm|paid)\b"
+    r"(?i)\b(?:buy|wan\s+buy|make\s+i\s+buy|sell|swap|convert|exchange|cash\s*out|offramp|payout|tokens?|coins?|sol(?:ana)?|usdc|usdt|pyusd|btc|bitcoin|cbbtc|wbtc|eth|ether|ethereum|weth|jitosol|msol|bsol|bnsol|bonk|jup(?:iter)?|jlp|wif|ray(?:dium)?|pyth|jto|jito|orca|drift|kmno|kamino|render|rndr|hnt|helium|wormhole|tnsr|tensor|zeus|nos(?:ana)?|popcat|pengu|pudgy|trump|fartcoin|bome|mew|pnut|peanut|ai16z|wen|price|rate|naira|ngn|discount|reduce|last\s+price|how\s+much(?:\s+be)?|cost|cheap|deal|pay|order|send|dash\s+me|transfer|wallet|abeg|wetin\s+dey\s+sup|how\s+far|bounty|bounties|escrow|confirm|paid)\b"
 )
 
 _NUMBER_WORDS = {
@@ -358,16 +359,29 @@ class SolanaAIAgent:
                     sell_amt = float(commerce_state["amount_sol"])
                     return f"!sell {sell_amt:g} {clean_msg}"
 
-            # Fast regex for swap/convert: "swap 0.5 sol to usdc", "i wan convert two sol to bonk"
+            # Fast regex for listing supported swap coins/tokens
+            if re.search(
+                r"(?i)\b(?:what|which)\s+(?:coins?|tokens?)\s+(?:can\s+(?:i|you|we)\s+(?:swap|trade|convert)|do\s+you\s+support|are\s+supported)\b",
+                clean_msg,
+            ) or re.match(r"(?i)^(?:list|show)\s+(?:swap\s+)?(?:coins?|tokens?)\s*[?!.]*$", clean_msg):
+                return "!tokens"
+
+            # Fast regex for swap/convert: supports all 36 verified Solana tokens, aliases (BTC/ETH), and Base58 mints
+            swap_tok_pat = swap_engine.get_natural_swap_token_pattern()
             swap_match = re.search(
-                r"(?i)\b(?:swap|convert|exchange|change)\s+(\d+(?:\.\d+)?)\s*\$?(sol(?:ana)?|usdc|usdt|bonk|jup(?:iter)?|wif)\s+(?:to|for|into|->)\s+\$?(sol(?:ana)?|usdc|usdt|bonk|jup(?:iter)?|wif)\b",
+                rf"(?i)\b(?:swap|convert|exchange|change)\s+(\d+(?:\.\d+)?)\s*({swap_tok_pat})\s+(?:to|for|into|->)\s+({swap_tok_pat})(?:\s|$|[?!.,])",
                 num_msg,
             )
             if swap_match:
-                s_amt, s_from, s_to = swap_match.groups()
+                s_amt, raw_from, raw_to = swap_match.groups()
+                f_clean = raw_from.lstrip("$")
+                t_clean = raw_to.lstrip("$")
+                # Preserve exact Base58 case for SPL mint addresses
+                f_out = f_clean if swap_engine.is_valid_mint_address(f_clean) else f_clean.upper()
+                t_out = t_clean if swap_engine.is_valid_mint_address(t_clean) else t_clean.upper()
                 try:
                     if float(s_amt) > 0:
-                        return f"!swap {s_amt} {s_from.upper()} to {s_to.upper()}"
+                        return f"!swap {s_amt} {f_out} to {t_out}"
                 except ValueError:
                     pass
 

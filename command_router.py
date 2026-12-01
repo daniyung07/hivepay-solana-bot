@@ -49,6 +49,8 @@ SUPPORTED_COMMANDS = (
     "!withdraw",
     "!swap",
     "!convert",
+    "!tokens",
+    "!coins",
     "!sell",
     "!payout",
     "!bounty",
@@ -1211,7 +1213,7 @@ def _handle_help(settings: Optional[Dict[str, Any]] = None) -> Dict[str, Optiona
             "• *Check my balance* — View your wallet address, mode, and live SOL balance.",
             "• *Deposit* / *Claim Devnet SOL* — View deposit QR, buy with Naira, or get test SOL.",
             "• *Withdraw <amount|all> <phantom_address>* — Withdraw SOL to Phantom anytime.",
-            "• *Swap <amount> SOL to USDC* — Swap SOL ↔ USDC, USDT, BONK, JUP, or WIF via Jupiter.",
+            "• *Swap <amount> <FROM> to <TO>* — Swap 36+ Solana coins (SOL, USDC, BTC, ETH, BONK, JUP, WIF, JTO, PENGU...) or any SPL mint via Jupiter. Send *!tokens* for full list.",
             "• *Sell <amount> SOL [account] [bank]* — Cash out SOL straight to your Naira bank account.",
             "",
         ]
@@ -3681,32 +3683,28 @@ def _handle_swap(
     and returns live Jupiter market quotes + sandbox simulation on Devnet.
     """
     clean_args = (args_text or "").strip()
-    if not clean_args:
-        tokens = ", ".join(t["symbol"] for t in swap_engine.list_supported_tokens())
+    if not clean_args or clean_args.lower() in ("tokens", "coins", "list", "help"):
         return {
-            "reply_text": (
-                "🔄 *Solabort Token Swap (Jupiter)*\n"
-                f"Supported coins: `{tokens}`\n\n"
-                "*Examples:*\n"
-                "• `Swap 0.5 SOL to USDC`\n"
-                "• `Swap 10 USDC to SOL`\n"
-                "• `Swap 0.2 SOL to BONK`"
-            ),
+            "reply_text": swap_engine.format_whatsapp_token_directory(),
             "voice_file": None,
         }
 
     m = re.match(
-        r"(?i)^(\d+(?:\.\d+)?)\s*\$?([a-zA-Z]{2,10})\s+(?:to|for|into|->)\s+\$?([a-zA-Z]{2,10})$",
+        r"(?i)^(\d+(?:\.\d+)?)\s*\$?([1-9A-HJ-NP-Za-km-z]{32,44}|[a-zA-Z0-9]{1,12})\s+(?:to|for|into|->)\s+\$?([1-9A-HJ-NP-Za-km-z]{32,44}|[a-zA-Z0-9]{1,12})$",
         clean_args,
     )
     if not m:
-        m = re.match(r"(?i)^(\d+(?:\.\d+)?)\s*\$?([a-zA-Z]{2,10})\s+\$?([a-zA-Z]{2,10})$", clean_args)
+        m = re.match(
+            r"(?i)^(\d+(?:\.\d+)?)\s*\$?([1-9A-HJ-NP-Za-km-z]{32,44}|[a-zA-Z0-9]{1,12})\s+\$?([1-9A-HJ-NP-Za-km-z]{32,44}|[a-zA-Z0-9]{1,12})$",
+            clean_args,
+        )
     if not m:
         return {
             "reply_text": (
                 "⚠️ *Invalid Swap Format*\n"
                 "Use: `Swap <amount> <FROM> to <TO>`\n"
-                "Example: `Swap 0.5 SOL to USDC`"
+                "Examples: `Swap 0.5 SOL to USDC`, `Swap 0.2 SOL to JTO`, `Swap 0.1 SOL to BTC`\n"
+                "Send `!tokens` to see all 36 supported coins (or paste any SPL mint address)."
             ),
             "voice_file": None,
         }
@@ -4142,12 +4140,18 @@ def _parse_routed_command(message: str) -> Optional[Tuple[str, str]]:
             except ValueError:
                 return None
             return "!buy", cleaned_msg
+        swap_tok_pat = swap_engine.get_natural_swap_token_pattern()
         swap_routed_match = re.match(
-            r"(?i)^(?:(?:please|abeg)\s+)?(?:i\s+want\s+to\s+|i\s+wan\s+|make\s+i\s+)?(?:swap|convert|exchange|change)\s+(\d+(?:\.\d+)?\s*\$?[a-zA-Z]{2,10}\s+(?:to|for|into|->)\s+\$?[a-zA-Z]{2,10})\s*[?!.]*$",
+            rf"(?i)^(?:(?:please|abeg)\s+)?(?:i\s+want\s+to\s+|i\s+wan\s+|make\s+i\s+)?(?:swap|convert|exchange|change)\s+(\d+(?:\.\d+)?\s*{swap_tok_pat}\s+(?:to|for|into|->)\s+{swap_tok_pat})\s*[?!.]*$",
             cleaned_msg,
         )
         if swap_routed_match:
             return "!swap", swap_routed_match.group(1).strip()
+        if re.match(
+            r"(?i)^(?:what|which)\s+(?:coins?|tokens?)\s+(?:can\s+(?:i|you|we)\s+(?:swap|trade|convert)|do\s+you\s+support|are\s+supported)\s*[?!.]*$",
+            cleaned_msg,
+        ) or re.match(r"(?i)^(?:list|show)\s+(?:swap\s+)?(?:coins?|tokens?)\s*[?!.]*$", cleaned_msg):
+            return "!tokens", ""
         sell_routed_match = re.match(
             r"(?i)^(?:(?:please|abeg)\s+)?(?:i\s+want\s+to\s+|i\s+wan\s+|i\s+need\s+to\s+|make\s+i\s+)?(?:sell|cash\s*out)\s+(\d+(?:\.\d+)?(?:\s*sol(?:ana)?)?(?:\s+(?:to\s+)?(?:0?\d{10}\s+.+|\S+\s+0?\d{10}))?)\s*[?!.]*$",
             cleaned_msg,
@@ -4201,7 +4205,7 @@ def _parse_routed_command(message: str) -> Optional[Tuple[str, str]]:
         if re.fullmatch(r"#?\d+", args_text):
             return "!payout", args_text.lstrip("#")
         return None
-    if raw_cmd in ("orders", "requests", "stock", "limit", "available", "balance", "bounties"):
+    if raw_cmd in ("orders", "requests", "stock", "limit", "available", "balance", "bounties", "tokens", "coins"):
         if args_text:
             return None
         return cmd, ""
@@ -4288,6 +4292,9 @@ def _execute_routed_command(
 
         if cmd in ("!swap", "!convert"):
             return _handle_swap(norm_sender, args_text, merchant_rec=merchant_rec, settings=settings)
+
+        if cmd in ("!tokens", "!coins"):
+            return {"reply_text": swap_engine.format_whatsapp_token_directory(), "voice_file": None}
 
         if cmd == "!sell":
             return _handle_sell(norm_sender, args_text, merchant_rec=merchant_rec, settings=settings)
@@ -4421,7 +4428,7 @@ def handle_command(
 
         cmd, args_text = parsed
         is_recognized = cmd in _RECOGNIZED_ALIASES
-        skip_onboarding_cmds = {"!wallet", "!connect", "!start", "!price"}
+        skip_onboarding_cmds = {"!wallet", "!connect", "!start", "!price", "!tokens", "!coins"}
         if cleaned_msg.startswith(("!", "/")) and cmd in ("!help", "!stock", "!limit", "!available", "!bounties"):
             skip_onboarding_cmds.add(cmd)
 

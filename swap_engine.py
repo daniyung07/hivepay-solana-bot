@@ -1,6 +1,8 @@
 """
 swap_engine.py
 SOL <-> SPL token swap engine powered by Jupiter Swap API (v1/v6).
+- Supports 36 verified Solana coins (Core, Stables, Wrapped BTC/ETH, Liquid Staked SOL,
+  DeFi/Infra, Memecoins/AI) PLUS any pasted Solana SPL token contract (mint) address.
 - Fetches live market quotes via Jupiter API (with graceful CoinGecko/configured fallback).
 - Executes real on-chain VersionedTransaction swaps on Solana Mainnet (custodial or unsigned for Phantom /sign).
 - On Solana Devnet (where Jupiter pools do not exist), returns live market quotes and transparent
@@ -10,7 +12,8 @@ SOL <-> SPL token swap engine powered by Jupiter Swap API (v1/v6).
 import base64
 import logging
 import os
-from typing import Any, Dict, Optional
+import re
+from typing import Any, Dict, List, Optional
 
 import httpx
 from solders.keypair import Keypair
@@ -29,12 +32,18 @@ JUPITER_SWAP_URLS = (
     "https://lite-api.jup.ag/swap/v1/swap",
     "https://quote-api.jup.ag/v6/swap",
 )
+JUPITER_TOKEN_SEARCH_URL = "https://lite-api.jup.ag/tokens/v2/search"
+MAINNET_RPC_FALLBACK = "https://api.mainnet-beta.solana.com"
 
-# Canonical Solana token metadata (Mainnet mints used for Jupiter quotes & Mainnet swaps)
+BASE58_MINT_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
+
+# 36 Canonical Verified Solana Mainnet Tokens (all verified against Jupiter Token API v2)
 SUPPORTED_TOKENS: Dict[str, Dict[str, Any]] = {
+    # --- Core & Stablecoins ---
     "SOL": {
         "symbol": "SOL",
         "name": "Solana",
+        "category": "Core & Stables",
         "mint": "So11111111111111111111111111111111111111112",
         "decimals": 9,
         "fallback_usd": None,  # Uses live SOL/USD rate
@@ -42,6 +51,7 @@ SUPPORTED_TOKENS: Dict[str, Dict[str, Any]] = {
     "USDC": {
         "symbol": "USDC",
         "name": "USD Coin",
+        "category": "Core & Stables",
         "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
         "decimals": 6,
         "fallback_usd": 1.0,
@@ -49,65 +59,469 @@ SUPPORTED_TOKENS: Dict[str, Dict[str, Any]] = {
     "USDT": {
         "symbol": "USDT",
         "name": "Tether USD",
+        "category": "Core & Stables",
         "mint": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
         "decimals": 6,
         "fallback_usd": 1.0,
     },
-    "BONK": {
-        "symbol": "BONK",
-        "name": "Bonk",
-        "mint": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
-        "decimals": 5,
-        "fallback_usd": 0.000025,
+    "PYUSD": {
+        "symbol": "PYUSD",
+        "name": "PayPal USD",
+        "category": "Core & Stables",
+        "mint": "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo",
+        "decimals": 6,
+        "fallback_usd": 1.0,
     },
+    # --- Wrapped Blue-Chips ---
+    "CBBTC": {
+        "symbol": "CBBTC",
+        "name": "Coinbase Wrapped BTC",
+        "category": "Wrapped Majors",
+        "mint": "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij",
+        "decimals": 8,
+        "fallback_usd": 90000.0,
+    },
+    "WBTC": {
+        "symbol": "WBTC",
+        "name": "Wrapped BTC (Portal)",
+        "category": "Wrapped Majors",
+        "mint": "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh",
+        "decimals": 8,
+        "fallback_usd": 90000.0,
+    },
+    "WETH": {
+        "symbol": "WETH",
+        "name": "Ether (Portal)",
+        "category": "Wrapped Majors",
+        "mint": "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs",
+        "decimals": 8,
+        "fallback_usd": 3000.0,
+    },
+    # --- Liquid Staked SOL ---
+    "JITOSOL": {
+        "symbol": "JITOSOL",
+        "name": "Jito Staked SOL",
+        "category": "Liquid Staked SOL",
+        "mint": "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn",
+        "decimals": 9,
+        "fallback_usd": 175.0,
+    },
+    "MSOL": {
+        "symbol": "MSOL",
+        "name": "Marinade Staked SOL",
+        "category": "Liquid Staked SOL",
+        "mint": "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",
+        "decimals": 9,
+        "fallback_usd": 185.0,
+    },
+    "BSOL": {
+        "symbol": "BSOL",
+        "name": "BlazeStake Staked SOL",
+        "category": "Liquid Staked SOL",
+        "mint": "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1",
+        "decimals": 9,
+        "fallback_usd": 175.0,
+    },
+    "BNSOL": {
+        "symbol": "BNSOL",
+        "name": "Binance Staked SOL",
+        "category": "Liquid Staked SOL",
+        "mint": "BNso1VUJnh4zcfpZa6986Ea66P6TCp59hvtNJ8b1X85",
+        "decimals": 9,
+        "fallback_usd": 160.0,
+    },
+    # --- Solana DeFi & Infrastructure ---
     "JUP": {
         "symbol": "JUP",
         "name": "Jupiter",
+        "category": "DeFi & Infra",
         "mint": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
         "decimals": 6,
         "fallback_usd": 0.85,
     },
+    "JLP": {
+        "symbol": "JLP",
+        "name": "Jupiter Perps",
+        "category": "DeFi & Infra",
+        "mint": "27G8MtK7VtTcCHkpASjSDdkWWYfoqT6ggEuKidVJidD4",
+        "decimals": 6,
+        "fallback_usd": 4.0,
+    },
+    "RAY": {
+        "symbol": "RAY",
+        "name": "Raydium",
+        "category": "DeFi & Infra",
+        "mint": "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
+        "decimals": 6,
+        "fallback_usd": 3.0,
+    },
+    "PYTH": {
+        "symbol": "PYTH",
+        "name": "Pyth Network",
+        "category": "DeFi & Infra",
+        "mint": "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3",
+        "decimals": 6,
+        "fallback_usd": 0.30,
+    },
+    "JTO": {
+        "symbol": "JTO",
+        "name": "Jito",
+        "category": "DeFi & Infra",
+        "mint": "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL",
+        "decimals": 9,
+        "fallback_usd": 2.50,
+    },
+    "ORCA": {
+        "symbol": "ORCA",
+        "name": "Orca",
+        "category": "DeFi & Infra",
+        "mint": "orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE",
+        "decimals": 6,
+        "fallback_usd": 2.50,
+    },
+    "DRIFT": {
+        "symbol": "DRIFT",
+        "name": "Drift Protocol",
+        "category": "DeFi & Infra",
+        "mint": "DriFtupJYLTosbwoN8koMbEYSx54aFAVLddWsbksjwg7",
+        "decimals": 6,
+        "fallback_usd": 0.70,
+    },
+    "KMNO": {
+        "symbol": "KMNO",
+        "name": "Kamino",
+        "category": "DeFi & Infra",
+        "mint": "KMNo3nJsBXfcpJTVhZcXLW7RmTwTt4GVFE7suUBo9sS",
+        "decimals": 6,
+        "fallback_usd": 0.10,
+    },
+    "RENDER": {
+        "symbol": "RENDER",
+        "name": "Render Token",
+        "category": "DeFi & Infra",
+        "mint": "rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof",
+        "decimals": 8,
+        "fallback_usd": 5.0,
+    },
+    "HNT": {
+        "symbol": "HNT",
+        "name": "Helium",
+        "category": "DeFi & Infra",
+        "mint": "hntyVP6YFm1Hg25TN9WGLqM12b8TQmcknKrdu1oxWux",
+        "decimals": 8,
+        "fallback_usd": 4.0,
+    },
+    "W": {
+        "symbol": "W",
+        "name": "Wormhole",
+        "category": "DeFi & Infra",
+        "mint": "85VBFQZC9TZkfaptBWjvUw7YbZjy52A6mjtPGjstQAmQ",
+        "decimals": 6,
+        "fallback_usd": 0.20,
+    },
+    "TNSR": {
+        "symbol": "TNSR",
+        "name": "Tensor",
+        "category": "DeFi & Infra",
+        "mint": "TNSRxcUxoT9xBG3de7PiJyTDYu7kskLqcpddxnEJAS6",
+        "decimals": 9,
+        "fallback_usd": 0.40,
+    },
+    "ZEUS": {
+        "symbol": "ZEUS",
+        "name": "Zeus Network",
+        "category": "DeFi & Infra",
+        "mint": "ZEUS1aR7aX8DFFJf5QjWj2ftDDdNTroMNGo8YoQm3Gq",
+        "decimals": 6,
+        "fallback_usd": 0.35,
+    },
+    "NOS": {
+        "symbol": "NOS",
+        "name": "Nosana",
+        "category": "DeFi & Infra",
+        "mint": "nosXBVoaCTtYdLvKY6Csb4AC8JCdQKKAaWYtx2ZMoo7",
+        "decimals": 6,
+        "fallback_usd": 1.50,
+    },
+    # --- Solana Memecoins & AI ---
+    "BONK": {
+        "symbol": "BONK",
+        "name": "Bonk",
+        "category": "Memes & AI",
+        "mint": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+        "decimals": 5,
+        "fallback_usd": 0.000025,
+    },
     "WIF": {
         "symbol": "WIF",
         "name": "dogwifhat",
+        "category": "Memes & AI",
         "mint": "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
         "decimals": 6,
         "fallback_usd": 1.50,
     },
+    "POPCAT": {
+        "symbol": "POPCAT",
+        "name": "Popcat",
+        "category": "Memes & AI",
+        "mint": "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr",
+        "decimals": 9,
+        "fallback_usd": 0.40,
+    },
+    "PENGU": {
+        "symbol": "PENGU",
+        "name": "Pudgy Penguins",
+        "category": "Memes & AI",
+        "mint": "2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv",
+        "decimals": 6,
+        "fallback_usd": 0.02,
+    },
+    "TRUMP": {
+        "symbol": "TRUMP",
+        "name": "OFFICIAL TRUMP",
+        "category": "Memes & AI",
+        "mint": "6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN",
+        "decimals": 6,
+        "fallback_usd": 15.0,
+    },
+    "FARTCOIN": {
+        "symbol": "FARTCOIN",
+        "name": "Fartcoin",
+        "category": "Memes & AI",
+        "mint": "9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump",
+        "decimals": 6,
+        "fallback_usd": 0.50,
+    },
+    "BOME": {
+        "symbol": "BOME",
+        "name": "BOOK OF MEME",
+        "category": "Memes & AI",
+        "mint": "ukHH6c7mMyiWCf1b9pnWe25TSpkDDt3H5pQZgZ74J82",
+        "decimals": 6,
+        "fallback_usd": 0.005,
+    },
+    "MEW": {
+        "symbol": "MEW",
+        "name": "cat in a dogs world",
+        "category": "Memes & AI",
+        "mint": "MEW1gQWJ3nEXg2qgERiKu7FAFj79PHvQVREQUzScPP5",
+        "decimals": 5,
+        "fallback_usd": 0.005,
+    },
+    "PNUT": {
+        "symbol": "PNUT",
+        "name": "Peanut the Squirrel",
+        "category": "Memes & AI",
+        "mint": "2qEHjDLDLbuBgRYvsxhc5D6uDWAivNFZGan56P1tpump",
+        "decimals": 6,
+        "fallback_usd": 0.25,
+    },
+    "AI16Z": {
+        "symbol": "AI16Z",
+        "name": "ai16z",
+        "category": "Memes & AI",
+        "mint": "HeLp6NuQkmYB4pYWo2zYs22mESHXPQYzXbB8n4V98jwC",
+        "decimals": 9,
+        "fallback_usd": 0.35,
+    },
+    "WEN": {
+        "symbol": "WEN",
+        "name": "Wen",
+        "category": "Memes & AI",
+        "mint": "WENWENvqqNya429ubCdR81ZmD69brwQaaBYY6p3LCpk",
+        "decimals": 5,
+        "fallback_usd": 0.0001,
+    },
 }
 
 TOKEN_ALIASES: Dict[str, str] = {
-    "SOL": "SOL",
-    "SOLANA": "SOL",
-    "WSOL": "SOL",
-    "USDC": "USDC",
-    "USDT": "USDT",
-    "BONK": "BONK",
-    "JUP": "JUP",
-    "JUPITER": "JUP",
-    "WIF": "WIF",
+    sym: sym for sym in SUPPORTED_TOKENS
 }
+TOKEN_ALIASES.update(
+    {
+        "SOLANA": "SOL",
+        "WSOL": "SOL",
+        "PAYPAL": "PYUSD",
+        "BTC": "CBBTC",
+        "BITCOIN": "CBBTC",
+        "ETH": "WETH",
+        "ETHER": "WETH",
+        "ETHEREUM": "WETH",
+        "JUPITER": "JUP",
+        "RAYDIUM": "RAY",
+        "JITO": "JTO",
+        "KAMINO": "KMNO",
+        "RNDR": "RENDER",
+        "HELIUM": "HNT",
+        "WORMHOLE": "W",
+        "TENSOR": "TNSR",
+        "NOSANA": "NOS",
+        "DOGWIFHAT": "WIF",
+        "PUDGY": "PENGU",
+        "PEANUT": "PNUT",
+    }
+)
+
+_MINT_TO_BUILTIN: Dict[str, Dict[str, Any]] = {
+    info["mint"]: info for info in SUPPORTED_TOKENS.values()
+}
+_DYNAMIC_MINT_CACHE: Dict[str, Dict[str, Any]] = {}
 
 
 class SwapEngineError(Exception):
     """Raised when a swap quote or execution fails validation or RPC submission."""
 
 
+def is_valid_mint_address(raw: str) -> bool:
+    cleaned = (raw or "").strip()
+    if not BASE58_MINT_RE.match(cleaned):
+        return False
+    return solana_engine.is_valid_pubkey(cleaned)
+
+
 def normalize_token_symbol(raw: str) -> Optional[str]:
-    clean = (raw or "").strip().upper().lstrip("$")
-    return TOKEN_ALIASES.get(clean)
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return None
+    if cleaned in _MINT_TO_BUILTIN:
+        return _MINT_TO_BUILTIN[cleaned]["symbol"]
+    upper = cleaned.upper().lstrip("$")
+    return TOKEN_ALIASES.get(upper)
 
 
-def list_supported_tokens() -> list[Dict[str, Any]]:
+def get_natural_swap_token_pattern() -> str:
+    """
+    Build a case-insensitive regex alternation for all supported swap tickers/aliases
+    (excluding bare 1-char 'W' to avoid casual English false positives; '$W' and 'WORMHOLE'
+    still match, and explicit `!swap 10 W to SOL` always works), plus Base58 SPL mints.
+    """
+    aliases = sorted(
+        (k for k in TOKEN_ALIASES if len(k) >= 2),
+        key=len,
+        reverse=True,
+    )
+    escaped = [re.escape(a) for a in aliases]
+    return r"(?:\$?(?:" + "|".join(escaped) + r")|\$W|[1-9A-HJ-NP-Za-km-z]{32,44})"
+
+
+def _lookup_custom_mint_metadata(mint: str) -> Dict[str, Any]:
+    """Resolve decimals/symbol/name for any Solana SPL mint address via Jupiter Token API + RPC fallback."""
+    if mint in _MINT_TO_BUILTIN:
+        return dict(_MINT_TO_BUILTIN[mint])
+    if mint in _DYNAMIC_MINT_CACHE:
+        return dict(_DYNAMIC_MINT_CACHE[mint])
+
+    symbol = f"{mint[:4]}..{mint[-4:]}"
+    name = f"SPL Token ({mint[:6]}...)"
+    decimals: Optional[int] = None
+    verified = False
+
+    # 1. Try Jupiter Token API v2 exact mint lookup
+    try:
+        resp = httpx.get(JUPITER_TOKEN_SEARCH_URL, params={"query": mint}, timeout=5.0)
+        if resp.status_code == 200:
+            items = resp.json() or []
+            for item in items:
+                if str((item or {}).get("id") or "") == mint:
+                    raw_sym = str(item.get("symbol") or "").strip()
+                    if raw_sym:
+                        symbol = raw_sym[:16].upper()
+                    raw_name = str(item.get("name") or "").strip()
+                    if raw_name:
+                        name = raw_name[:40]
+                    if item.get("decimals") is not None:
+                        decimals = int(item["decimals"])
+                    verified = bool(item.get("isVerified"))
+                    break
+    except Exception as exc:
+        logger.debug("Jupiter token metadata lookup failed for %s: %s", mint, exc)
+
+    # 2. Fallback to Solana Mainnet RPC `getTokenSupply` to guarantee exact SPL decimals
+    if decimals is None:
+        try:
+            rpc_resp = httpx.post(
+                MAINNET_RPC_FALLBACK,
+                json={"jsonrpc": "2.0", "id": 1, "method": "getTokenSupply", "params": [mint]},
+                timeout=5.0,
+            )
+            if rpc_resp.status_code == 200:
+                val = ((rpc_resp.json() or {}).get("result") or {}).get("value") or {}
+                if val.get("decimals") is not None:
+                    decimals = int(val["decimals"])
+        except Exception as exc:
+            logger.debug("Mainnet RPC getTokenSupply fallback failed for %s: %s", mint, exc)
+
+    if decimals is None:
+        raise SwapEngineError(
+            f"Could not verify SPL token contract `{mint[:10]}...`. Check the Solana mint address and retry."
+        )
+
+    meta = {
+        "symbol": symbol,
+        "name": name,
+        "category": "Custom SPL",
+        "mint": mint,
+        "decimals": decimals,
+        "fallback_usd": None,
+        "is_custom_mint": True,
+        "verified": verified,
+    }
+    _DYNAMIC_MINT_CACHE[mint] = meta
+    return dict(meta)
+
+
+def resolve_token_info(raw: str) -> Optional[Dict[str, Any]]:
+    """Resolve either a built-in ticker/alias (e.g. `SOL`, `JTO`, `BTC`) or any Base58 Solana mint address."""
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return None
+    sym = normalize_token_symbol(cleaned)
+    if sym and sym in SUPPORTED_TOKENS:
+        return dict(SUPPORTED_TOKENS[sym])
+    stripped = cleaned.lstrip("$")
+    if is_valid_mint_address(stripped):
+        return _lookup_custom_mint_metadata(stripped)
+    return None
+
+
+def list_supported_tokens() -> List[Dict[str, Any]]:
     return [
         {
             "symbol": info["symbol"],
             "name": info["name"],
+            "category": info.get("category", "Solana"),
             "mint": info["mint"],
             "decimals": info["decimals"],
         }
         for info in SUPPORTED_TOKENS.values()
     ]
+
+
+def format_whatsapp_token_directory() -> str:
+    """Format a compact, WhatsApp-friendly categorized directory of all supported swap tokens."""
+    grouped: Dict[str, List[str]] = {}
+    for info in SUPPORTED_TOKENS.values():
+        cat = info.get("category", "Solana")
+        grouped.setdefault(cat, []).append(info["symbol"])
+    lines = [
+        f"🪙 *Solabort Swap Coins ({len(SUPPORTED_TOKENS)} Built-In + Any SPL Mint)*",
+    ]
+    for cat, syms in grouped.items():
+        lines.append(f"• *{cat}:* `{', '.join(syms)}`")
+    lines.extend(
+        [
+            "",
+            "*Shortcuts:* `BTC`→`CBBTC`, `ETH`→`WETH`, `RNDR`→`RENDER`, `WORMHOLE`→`W`",
+            "*Any Token:* Paste any Solana SPL contract address directly!",
+            "",
+            "*Examples:*",
+            "• `Swap 0.5 SOL to USDC`",
+            "• `Swap 0.2 SOL to JTO`",
+            "• `Swap 10 USDC to PENGU`",
+            "• `Swap 0.1 SOL to BTC`",
+        ]
+    )
+    return "\n".join(lines)
 
 
 def _current_cluster() -> str:
@@ -126,21 +540,25 @@ def get_swap_quote(
     sol_naira_rate: float = 93500.0,
 ) -> Dict[str, Any]:
     """
-    Fetch a live SOL <-> SPL swap quote via Jupiter API, falling back cleanly to
-    market reference rates if offline or rate-limited.
+    Fetch a live SOL <-> SPL swap quote via Jupiter API (supports 36 built-in coins
+    plus any pasted Solana SPL contract address), falling back cleanly to market
+    reference rates for built-in coins if Jupiter is offline or rate-limited.
     """
-    src_sym = normalize_token_symbol(from_token)
-    dst_sym = normalize_token_symbol(to_token)
-    if not src_sym:
+    src = resolve_token_info(from_token)
+    if not src:
         raise SwapEngineError(
-            f"Unsupported source token '{from_token}'. Supported: {', '.join(SUPPORTED_TOKENS)}."
+            f"Unsupported source coin '{from_token}'. Send `!tokens` to see all {len(SUPPORTED_TOKENS)} coins or paste a Solana mint address."
         )
-    if not dst_sym:
+    dst = resolve_token_info(to_token)
+    if not dst:
         raise SwapEngineError(
-            f"Unsupported target token '{to_token}'. Supported: {', '.join(SUPPORTED_TOKENS)}."
+            f"Unsupported target coin '{to_token}'. Send `!tokens` to see all {len(SUPPORTED_TOKENS)} coins or paste a Solana mint address."
         )
-    if src_sym == dst_sym:
+    if src["mint"] == dst["mint"]:
         raise SwapEngineError("Source and target tokens must be different.")
+
+    src_sym = src["symbol"]
+    dst_sym = dst["symbol"]
 
     try:
         amt_float = float(amount)
@@ -149,9 +567,7 @@ def get_swap_quote(
     if amt_float <= 0:
         raise SwapEngineError("Swap amount must be greater than zero.")
 
-    src = SUPPORTED_TOKENS[src_sym]
-    dst = SUPPORTED_TOKENS[dst_sym]
-    raw_in_amount = int(round(amt_float * (10 ** src["decimals"])))
+    raw_in_amount = int(round(amt_float * (10 ** int(src["decimals"]))))
     if raw_in_amount <= 0:
         raise SwapEngineError("Swap amount is too small for token precision.")
 
@@ -183,7 +599,7 @@ def get_swap_quote(
 
     if jup_quote is not None:
         out_raw = int(jup_quote["outAmount"])
-        out_amount = out_raw / (10 ** dst["decimals"])
+        out_amount = out_raw / (10 ** int(dst["decimals"]))
         rate = out_amount / amt_float if amt_float > 0 else 0.0
         impact = float(jup_quote.get("priceImpactPct") or 0.0) * 100.0
         route_labels = []
@@ -195,6 +611,8 @@ def get_swap_quote(
         return {
             "from_token": src_sym,
             "to_token": dst_sym,
+            "from_mint": src["mint"],
+            "to_mint": dst["mint"],
             "in_amount": round(amt_float, 6),
             "out_amount": round(out_amount, 6),
             "rate": round(rate, 6),
@@ -207,18 +625,25 @@ def get_swap_quote(
             "raw_quote": jup_quote,
         }
 
-    # Deterministic market-rate fallback when Jupiter API is unreachable (offline / tests)
+    # Custom unknown mints require a live Jupiter pool quote (no fabricated fallback price)
+    if src.get("is_custom_mint") or dst.get("is_custom_mint"):
+        raise SwapEngineError(
+            f"No active Jupiter liquidity route found for {src_sym} -> {dst_sym} right now."
+        )
+
+    # Deterministic market-rate fallback for built-in verified tokens when Jupiter is unreachable
     rates = solana_engine.get_sol_market_rates(sol_naira_rate=sol_naira_rate)
     sol_usd = float(rates.get("sol_usd") or 150.0)
     src_usd = sol_usd if src_sym == "SOL" else float(src["fallback_usd"] or 1.0)
     dst_usd = sol_usd if dst_sym == "SOL" else float(dst["fallback_usd"] or 1.0)
-    # Apply 0.3% standard AMM fee estimate
     out_amount = (amt_float * src_usd / dst_usd) * 0.997
     rate = out_amount / amt_float if amt_float > 0 else 0.0
 
     return {
         "from_token": src_sym,
         "to_token": dst_sym,
+        "from_mint": src["mint"],
+        "to_mint": dst["mint"],
         "in_amount": round(amt_float, 6),
         "out_amount": round(out_amount, 6),
         "rate": round(rate, 6),

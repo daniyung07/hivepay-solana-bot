@@ -24,7 +24,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/tailwind.min.css?v=4.7">
     <link rel="stylesheet" href="/static/portal.css?v=4.8">
-    <script src="/static/portal.js?v=5.0" defer></script>
+    <script src="/static/portal.js?v=5.1" defer></script>
 </head>
 <body class="min-h-screen antialiased">
 
@@ -1687,7 +1687,7 @@
                             <!-- SWAP PANEL -->
                             <div class="hp-subcard p-4 space-y-3">
                                 <div class="flex items-center justify-between gap-2">
-                                    <span class="font-semibold hp-text">Swap SOL &harr; Other Coins</span>
+                                    <span class="font-semibold hp-text">Swap SOL &harr; 36+ Coins</span>
                                     <span id="swap-cluster-pill" class="mono hp-badge text-[10px]">Jupiter</span>
                                 </div>
                                 <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -1710,6 +1710,8 @@
                                         <option value="WIF">WIF</option>
                                     </select>
                                 </div>
+                                <input id="swap-custom-to-mint" type="text" placeholder="Optional: paste any Solana SPL mint address as target"
+                                    class="hp-input mono h-8 w-full px-3 text-[11px]">
                                 <div id="swap-quote-preview" class="hidden hp-card p-3 text-[11px] hp-text-secondary"></div>
                                 <div class="flex gap-2">
                                     <button type="button" id="btn-swap-quote" onclick="fetchSwapQuote()"
