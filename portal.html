@@ -24,7 +24,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/tailwind.min.css?v=4.7">
     <link rel="stylesheet" href="/static/portal.css?v=4.8">
-    <script src="/static/portal.js?v=4.9" defer></script>
+    <script src="/static/portal.js?v=5.0" defer></script>
 </head>
 <body class="min-h-screen antialiased">
 
@@ -2249,7 +2249,7 @@
                             <div class="md:col-span-5 hp-subcard p-4 flex flex-col justify-between gap-4">
                                 <div class="space-y-2">
                                     <label for="input-token" class="block font-semibold hp-text">Redeem License Key</label>
-                                    <input id="input-token" type="text" placeholder="SOLA-TRIAL-1D-XXXX"
+                                    <input id="input-token" type="text" placeholder="SOLA-FREE-7D-XXXX"
                                         class="hp-input mono h-10 w-full px-3 uppercase">
                                 </div>
                                 <div class="space-y-2">
@@ -2291,19 +2291,33 @@
                         <div id="admin-trial-generator-card" class="hidden hp-subcard p-4 space-y-3 text-xs">
                             <div class="flex flex-wrap items-center justify-between gap-2">
                                 <div>
-                                    <h3 class="text-sm font-semibold hp-text">1-Day Tester Trial Keys</h3>
-                                    <p class="mt-0.5 text-[11px] hp-text-muted">Issue up to 3 single-use 24h passes for external testers.</p>
+                                    <h3 class="text-sm font-semibold hp-text">Custom Free License Keys</h3>
+                                    <p class="mt-0.5 text-[11px] hp-text-muted">Issue single-use free merchant passes with any custom duration.</p>
                                 </div>
-                                <div class="flex items-center gap-2">
-                                    <span id="admin-trial-quota-badge" class="mono hp-badge hp-badge-accent text-[10px]">0 / 3 Issued</span>
-                                    <button type="button" id="btn-admin-gen-trial" onclick="generateAdminTrialKeys()"
-                                        class="btn-snap hp-btn-primary h-8 px-3 text-xs whitespace-nowrap">
-                                        Generate 1-Day Trial Key
-                                    </button>
-                                </div>
+                                <span id="admin-trial-quota-badge" class="mono hp-badge hp-badge-accent text-[10px]">0 / 25 Issued</span>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-1.5" aria-label="License duration presets">
+                                <button type="button" onclick="selectAdminTrialDays(1)" class="hp-quick-amt-pill">1D</button>
+                                <button type="button" onclick="selectAdminTrialDays(3)" class="hp-quick-amt-pill">3D</button>
+                                <button type="button" onclick="selectAdminTrialDays(7)" class="hp-quick-amt-pill">7D</button>
+                                <button type="button" onclick="selectAdminTrialDays(14)" class="hp-quick-amt-pill">14D</button>
+                                <button type="button" onclick="selectAdminTrialDays(30)" class="hp-quick-amt-pill">30D</button>
+                                <button type="button" onclick="selectAdminTrialDays(90)" class="hp-quick-amt-pill">90D</button>
+                                <button type="button" onclick="selectAdminTrialDays(365)" class="hp-quick-amt-pill">1 Year</button>
+                                <button type="button" onclick="selectAdminTrialDays(3650)" class="hp-quick-amt-pill">Lifetime</button>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <label for="admin-trial-days" class="text-[11px] font-medium hp-text-secondary">Custom Days:</label>
+                                <input id="admin-trial-days" type="number" min="1" max="3650" value="7"
+                                    oninput="updateAdminTrialButtonLabel()"
+                                    class="hp-input mono h-8 w-24 px-3 text-xs">
+                                <button type="button" id="btn-admin-gen-trial" onclick="generateAdminTrialKeys()"
+                                    class="btn-snap hp-btn-primary h-8 px-3 text-xs whitespace-nowrap">
+                                    Generate 7-Day Key
+                                </button>
                             </div>
                             <div id="admin-trial-keys-list" class="space-y-2">
-                                <div class="hp-text-muted text-[11px]">No tester trial keys generated yet.</div>
+                                <div class="hp-text-muted text-[11px]">No custom free license keys generated yet.</div>
                             </div>
                         </div>
 

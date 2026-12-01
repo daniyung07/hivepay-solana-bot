@@ -22,6 +22,7 @@ class SettleT1OrderRequest(BaseModel):
 
 class CreateTrialKeysRequest(BaseModel):
     count: int = 1
+    plan_days: int = 1
 
 
 def _require_admin(request: Request) -> dict:
@@ -37,7 +38,7 @@ def _require_admin(request: Request) -> dict:
 @router.get("/api/admin/trial-keys")
 @router.get("/api/dashboard/admin/trial-keys")
 def api_admin_list_trial_keys(request: Request):
-    """List admin-issued 1-day tester trial keys (founder/admin only)."""
+    """List admin-issued custom free license keys (founder/admin only)."""
     _require_admin(request)
     return {"success": True, **solana_db.list_admin_trial_keys()}
 
@@ -45,11 +46,16 @@ def api_admin_list_trial_keys(request: Request):
 @router.post("/api/admin/trial-keys")
 @router.post("/api/dashboard/admin/trial-keys")
 def api_admin_create_trial_keys(request: Request, req: Optional[CreateTrialKeysRequest] = None):
-    """Issue up to 3 single-use 1-day tester trial keys (`SOLA-TRIAL-1D-XXXX`)."""
+    """Issue single-use custom-duration free license keys (1 to 3650 days / Lifetime)."""
     _require_admin(request)
     count = int(req.count) if req and req.count is not None else 1
+    plan_days = int(req.plan_days) if req and req.plan_days is not None else 1
     try:
-        res = solana_db.create_admin_trial_keys(count=count, plan_days=1, max_total_keys=3)
+        res = solana_db.create_admin_trial_keys(
+            count=count,
+            plan_days=plan_days,
+            max_total_keys=solana_db.MAX_ADMIN_TRIAL_KEYS,
+        )
         return {"success": True, **res}
     except solana_db.SolanaDBError as err:
         raise HTTPException(status_code=400, detail=str(err))

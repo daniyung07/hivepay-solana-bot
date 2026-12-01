@@ -114,10 +114,12 @@ def build_tier_info(
     hours_left = int((sub or {}).get("hours_left") or (days_left * 24)) if sub_valid else 0
     if is_admin:
         plan_label = "Permanent Admin / Founder"
+    elif sub_valid and plan_days >= 3650:
+        plan_label = "Lifetime Free Pass"
     elif sub_valid and plan_days == 1:
         plan_label = "1-Day Trial"
-    elif sub_valid and plan_days >= 30:
-        plan_label = f"{plan_days}-Day Pro"
+    elif sub_valid and plan_days == 30:
+        plan_label = "30-Day Pro"
     elif sub_valid:
         plan_label = f"{plan_days}-Day Active"
     else:
@@ -127,7 +129,7 @@ def build_tier_info(
         "is_licensed": licensed,
         "merchant_unlocked": licensed,
         "license_source": license_source,
-        "is_permanent": is_admin,
+        "is_permanent": bool(is_admin or (sub_valid and plan_days >= 3650)),
         "days_left": days_left,
         "hours_left": hours_left,
         "plan_days": plan_days,

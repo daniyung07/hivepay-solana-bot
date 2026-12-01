@@ -123,7 +123,8 @@ function applyTierUi(data) {
             navPill.innerText = 'Lifetime';
             navPill.className = 'mono hp-badge hp-badge-accent hp-nav-pill';
         } else if (sub && sub.is_valid) {
-            navPill.innerText = Number(sub.plan_days) === 1 ? '1D' : 'Pro';
+            const pdNav = Number(sub.plan_days || 0);
+            navPill.innerText = pdNav >= 3650 ? 'Lifetime' : (pdNav === 1 ? '1D' : (pdNav >= 30 ? 'Pro' : `${pdNav}D`));
             navPill.className = 'mono hp-badge hp-badge-accent hp-nav-pill';
         } else {
             navPill.innerText = 'Free';
@@ -138,12 +139,14 @@ function applyTierUi(data) {
             planBadge.className = 'mono hp-badge hp-badge-accent text-[11px]';
         } else if (sub && sub.is_valid) {
             const pd = Number(sub.plan_days || 0);
-            if (pd === 1) {
+            if (pd >= 3650) {
+                planBadge.innerText = 'Lifetime Free Pass (Never expires)';
+            } else if (pd === 1) {
                 planBadge.innerText = `1-Day Trial (1D · ${sub.hours_left || 24}h left)`;
-            } else if (pd >= 30) {
-                planBadge.innerText = `30-Day Pro (${pd}D · ${sub.days_left}d left)`;
+            } else if (pd === 30) {
+                planBadge.innerText = `30-Day Pro (30D · ${sub.days_left}d left)`;
             } else {
-                planBadge.innerText = `${pd}-Day Active (${pd}D · ${sub.days_left}d left)`;
+                planBadge.innerText = `${pd}-Day Pass (${pd}D · ${sub.days_left}d left)`;
             }
             planBadge.className = 'mono hp-badge hp-badge-accent text-[11px]';
         } else {
@@ -4661,13 +4664,36 @@ async function redeemTokenAction() {
     });
 }
 
+function formatFreeLicenseDuration(days) {
+    const d = Math.max(1, Math.min(3650, parseInt(days, 10) || 1));
+    if (d >= 3650) return 'Lifetime';
+    if (d === 365) return '1-Year';
+    return `${d}-Day`;
+}
+
+function updateAdminTrialButtonLabel() {
+    const inp = document.getElementById('admin-trial-days');
+    const btn = document.getElementById('btn-admin-gen-trial');
+    if (!btn) return;
+    const raw = parseInt(inp ? inp.value : '7', 10);
+    const days = Number.isFinite(raw) ? Math.max(1, Math.min(3650, raw)) : 7;
+    btn.innerText = `Generate ${formatFreeLicenseDuration(days)} Key`;
+}
+
+function selectAdminTrialDays(days) {
+    const inp = document.getElementById('admin-trial-days');
+    const clean = Math.max(1, Math.min(3650, parseInt(days, 10) || 7));
+    if (inp) inp.value = String(clean);
+    updateAdminTrialButtonLabel();
+}
+
 function renderAdminTrialKeys(data) {
     const quotaEl = document.getElementById('admin-trial-quota-badge');
     const listEl = document.getElementById('admin-trial-keys-list');
     const genBtn = document.getElementById('btn-admin-gen-trial');
     const keys = Array.isArray(data && data.keys) ? data.keys : [];
     const total = Number((data && data.total_issued) ?? keys.length);
-    const maxKeys = Number((data && data.max_keys) ?? 3);
+    const maxKeys = Number((data && data.max_keys) ?? 25);
 
     if (quotaEl) {
         quotaEl.innerText = `${total} / ${maxKeys} Issued`;
@@ -4676,22 +4702,26 @@ function renderAdminTrialKeys(data) {
         const reachedCap = total >= maxKeys;
         genBtn.disabled = reachedCap;
         genBtn.dataset.hpLockDisabled = reachedCap ? 'true' : 'false';
+        updateAdminTrialButtonLabel();
     }
     if (!listEl) return;
     if (!keys.length) {
-        listEl.innerHTML = '<div class="hp-text-muted text-[11px]">No tester trial keys generated yet.</div>';
+        listEl.innerHTML = '<div class="hp-text-muted text-[11px]">No custom free license keys generated yet.</div>';
         return;
     }
     listEl.innerHTML = keys.map(k => {
         const code = String(k.token_code || '');
+        const pd = Number(k.plan_days || 1);
+        const durBadge = pd >= 3650 ? 'Lifetime' : `${pd}D`;
         const st = String(k.status || 'UNUSED').toUpperCase();
         const isUnused = st === 'UNUSED';
         const badgeCls = isUnused ? 'hp-badge-accent' : 'hp-badge';
         const who = k.redeemed_by_phone ? ` (${escapeHtml(k.redeemed_by_phone)})` : '';
         return `
             <div class="hp-card flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                <div class="flex items-center gap-2 min-w-0">
+                <div class="flex flex-wrap items-center gap-2 min-w-0">
                     <span class="mono font-semibold hp-text">${escapeHtml(code)}</span>
+                    <span class="mono hp-badge text-[10px]">${escapeHtml(durBadge)}</span>
                     <span class="mono hp-badge ${badgeCls} text-[10px]">${escapeHtml(st)}${who}</span>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
@@ -4716,21 +4746,27 @@ async function loadAdminTrialKeys() {
 async function generateAdminTrialKeys() {
     if (!currentDash || !currentDash.is_admin) return;
     const btn = document.getElementById('btn-admin-gen-trial');
+    const daysInp = document.getElementById('admin-trial-days');
+    const rawDays = parseInt(daysInp ? daysInp.value : '7', 10);
+    if (!Number.isFinite(rawDays) || rawDays < 1 || rawDays > 3650) {
+        showToast('Enter a valid duration between 1 and 3650 days.', true);
+        return;
+    }
     let latestData = null;
     await withButtonBusy(btn, async () => {
         try {
             const res = await apiFetch('/api/dashboard/admin/trial-keys', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ count: 1 }),
+                body: JSON.stringify({ count: 1, plan_days: rawDays }),
             });
             const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || 'Could not generate trial key.');
+            if (!res.ok) throw new Error(data.detail || 'Could not generate free license key.');
             latestData = data;
             renderAdminTrialKeys(data);
-            showToast(`Generated 1-Day Trial Key: ${data.token_code || ''}`);
+            showToast(`Generated ${formatFreeLicenseDuration(rawDays)} Free Key: ${data.token_code || ''}`);
         } catch (e) {
-            showToast(e.message || 'Could not generate trial key.', 'info');
+            showToast(e.message || 'Could not generate free license key.', 'info');
         }
     });
     if (latestData) {
@@ -4784,10 +4820,15 @@ function renderActiveLicenseCard(data) {
     let expiryText = 'Active';
     if (subValid) {
         const pd = Number(sub.plan_days || 0);
-        planTitle = pd === 1 ? 'Active: 1-Day Trial' : (pd >= 30 ? 'Active: 30-Day Pro' : `Active: ${pd}-Day Starter`);
-        const endDate = String(sub.subscription_end || '').slice(0, 10);
-        const remText = pd === 1 ? `${sub.hours_left || 24}h left` : `${sub.days_left || pd}d left`;
-        expiryText = endDate ? `Valid until ${endDate} (${remText})` : remText;
+        if (pd >= 3650) {
+            planTitle = 'Active: Lifetime Pass';
+            expiryText = 'Never expires';
+        } else {
+            planTitle = pd === 1 ? 'Active: 1-Day Trial' : (pd === 30 ? 'Active: 30-Day Pro' : `Active: ${pd}-Day Pass`);
+            const endDate = String(sub.subscription_end || '').slice(0, 10);
+            const remText = pd === 1 ? `${sub.hours_left || 24}h left` : `${sub.days_left || pd}d left`;
+            expiryText = endDate ? `Valid until ${endDate} (${remText})` : remText;
+        }
     } else if (isAdmin) {
         planTitle = 'Permanent Founder Access';
         expiryText = 'Never expires';

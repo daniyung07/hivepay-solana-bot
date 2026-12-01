@@ -3257,14 +3257,15 @@ def list_merchant_license_history(
             conn.close()
 
 
-MAX_ADMIN_TRIAL_KEYS = 3
+MAX_ADMIN_TRIAL_KEYS = 25
+MAX_ADMIN_TRIAL_DAYS = 3650
 
 
 def list_admin_trial_keys(
     max_total_keys: int = MAX_ADMIN_TRIAL_KEYS,
     db_path: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """List admin-issued 1-day tester trial license keys and remaining quota."""
+    """List admin-issued custom free/trial license keys and remaining quota."""
     conn = None
     try:
         conn = _get_connection(db_path)
@@ -3272,7 +3273,7 @@ def list_admin_trial_keys(
             """
             SELECT token_code, plan_days, status, created_at, redeemed_by_phone, redeemed_at
             FROM license_tokens
-            WHERE token_code LIKE 'SOLA-TRIAL-1D-%'
+            WHERE token_code LIKE 'SOLA-TRIAL-%' OR token_code LIKE 'SOLA-FREE-%'
             ORDER BY created_at DESC;
             """
         ).fetchall()
@@ -3304,13 +3305,20 @@ def create_admin_trial_keys(
     max_total_keys: int = MAX_ADMIN_TRIAL_KEYS,
     db_path: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Atomically issue 1-day tester trial keys (`SOLA-TRIAL-1D-XXXX`), capped at max_total_keys (3)."""
+    """Atomically issue custom-duration free license keys (`SOLA-FREE-<N>D-XXXX` / `SOLA-TRIAL-1D-XXXX`)."""
     req_count = int(count or 1)
     if req_count < 1 or req_count > max_total_keys:
-        raise SolanaDBError(f"Request between 1 and {max_total_keys} trial keys at a time.")
+        raise SolanaDBError(f"Request between 1 and {max_total_keys} license keys at a time.")
     clean_days = int(plan_days or 1)
-    if clean_days < 1 or clean_days > 7:
-        raise SolanaDBError("Trial duration must be between 1 and 7 days.")
+    if clean_days < 1 or clean_days > MAX_ADMIN_TRIAL_DAYS:
+        raise SolanaDBError(f"License duration must be between 1 and {MAX_ADMIN_TRIAL_DAYS} days.")
+
+    if clean_days == 1:
+        code_prefix = "SOLA-TRIAL-1D"
+    elif clean_days >= MAX_ADMIN_TRIAL_DAYS:
+        code_prefix = "SOLA-FREE-LIFE"
+    else:
+        code_prefix = f"SOLA-FREE-{clean_days}D"
 
     now_iso = datetime.now(timezone.utc).isoformat()
     created_codes: List[str] = []
@@ -3320,17 +3328,17 @@ def create_admin_trial_keys(
             conn = _get_connection(db_path)
             conn.execute("BEGIN IMMEDIATE;")
             cnt_row = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM license_tokens WHERE token_code LIKE 'SOLA-TRIAL-1D-%';"
+                "SELECT COUNT(*) AS cnt FROM license_tokens WHERE token_code LIKE 'SOLA-TRIAL-%' OR token_code LIKE 'SOLA-FREE-%';"
             ).fetchone()
             existing_count = int(cnt_row["cnt"] if cnt_row else 0)
             if existing_count + req_count > max_total_keys:
                 raise SolanaDBError(
-                    f"Maximum {max_total_keys} tester 1-day trial keys allowed ({existing_count}/{max_total_keys} already issued)."
+                    f"Maximum {max_total_keys} custom free license keys allowed ({existing_count}/{max_total_keys} already issued)."
                 )
             for _ in range(req_count):
                 code = ""
                 for _attempt in range(10):
-                    cand = f"SOLA-TRIAL-1D-{secrets.token_hex(2).upper()}"
+                    cand = f"{code_prefix}-{secrets.token_hex(2).upper()}"
                     dup = conn.execute(
                         "SELECT 1 FROM license_tokens WHERE token_code = ?;", (cand,)
                     ).fetchone()
@@ -3338,8 +3346,8 @@ def create_admin_trial_keys(
                         code = cand
                         break
                 if not code:
-                    raise SolanaDBError("Could not allocate unique trial token code.")
-                ref = f"trial_1d_{secrets.token_hex(4)}"
+                    raise SolanaDBError("Could not allocate unique free license code.")
+                ref = f"admin_free_{clean_days}d_{secrets.token_hex(4)}"
                 conn.execute(
                     """
                     INSERT INTO license_tokens (token_code, plan_days, status, created_at, payment_reference, payment_verified)
@@ -3354,7 +3362,7 @@ def create_admin_trial_keys(
                 conn.execute("ROLLBACK;")
             if isinstance(exc, SolanaDBError):
                 raise
-            raise SolanaDBError(f"Failed creating tester trial keys: {exc}") from exc
+            raise SolanaDBError(f"Failed creating custom free license keys: {exc}") from exc
         finally:
             if conn:
                 conn.close()
@@ -3362,6 +3370,7 @@ def create_admin_trial_keys(
     summary = list_admin_trial_keys(max_total_keys=max_total_keys, db_path=db_path)
     summary["created"] = created_codes
     summary["token_code"] = created_codes[0] if created_codes else ""
+    summary["plan_days"] = clean_days
     return summary
 
 
@@ -3370,10 +3379,10 @@ def revoke_unused_trial_key(
     max_total_keys: int = MAX_ADMIN_TRIAL_KEYS,
     db_path: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Delete an UNUSED admin-issued 1-day trial key so its tester slot can be reissued."""
+    """Delete an UNUSED admin-issued free/trial key so its slot can be reissued."""
     clean = (token_code or "").strip().upper()
-    if not clean.startswith("SOLA-TRIAL-1D-"):
-        raise SolanaDBError("Invalid tester trial key code.")
+    if not (clean.startswith("SOLA-TRIAL-") or clean.startswith("SOLA-FREE-")):
+        raise SolanaDBError("Invalid custom free license key code.")
     with _DB_LOCK:
         conn = None
         try:
@@ -6125,7 +6134,7 @@ def get_merchant_progression(
     )
     playground_tested = bool(settings.get("playground_tested"))
     shop_and_bot_ready = options_saved and playground_tested
-    whatsapp_launched = wa_live or bool(settings.get("wa_ever_connected"))
+    whatsapp_launched = wa_live
 
     launch_steps = [
         {
@@ -6135,7 +6144,7 @@ def get_merchant_progression(
             "completed": license_active,
             "target_page": "license",
             "action_label": "Active" if license_active else "Activate License",
-            "description": "Activate a 1-day trial or Pro license on License & Billing to unlock live merchant bot tools.",
+            "description": "Activate a free pass or Pro license on License & Billing to unlock live merchant bot tools.",
         },
         {
             "key": "payout_routing",
@@ -6167,7 +6176,7 @@ def get_merchant_progression(
             "points": 25,
             "completed": whatsapp_launched,
             "target_page": "whatsapp",
-            "action_label": "ONLINE" if wa_live else ("Paired" if whatsapp_launched else "Scan QR"),
+            "action_label": "ONLINE" if wa_live else ("Reconnect" if settings.get("wa_ever_connected") else "Scan QR"),
             "description": "Scan your QR on WhatsApp QR until status hits ONLINE to launch your shop.",
         },
     ]
