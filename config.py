@@ -46,9 +46,75 @@ CHROME_USER_AGENT = os.getenv(
 ).strip()
 
 # Dual-Wallet Security & Blockchain Configuration
+MAINNET_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+DEVNET_USDC_MINT = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
+
+
+def get_solana_cluster() -> str:
+    """Return normalized Solana cluster ('mainnet-beta', 'testnet', or 'devnet')."""
+    raw = os.getenv("SOLANA_CLUSTER", "devnet").strip().lower()
+    if raw in ("mainnet", "mainnet-beta", "main"):
+        return "mainnet-beta"
+    if raw == "testnet":
+        return "testnet"
+    return "devnet"
+
+
+def is_mainnet() -> bool:
+    """Return True when the active cluster is Solana Mainnet ('mainnet-beta')."""
+    return get_solana_cluster() == "mainnet-beta"
+
+
+def get_solana_rpc_url() -> str:
+    """Return the active backend Solana JSON-RPC URL, matching SOLANA_CLUSTER by default."""
+    explicit = os.getenv("SOLANA_RPC_URL", "").strip()
+    if explicit:
+        return explicit
+    cluster = get_solana_cluster()
+    if cluster == "mainnet-beta":
+        return "https://api.mainnet-beta.solana.com"
+    if cluster == "testnet":
+        return "https://api.testnet.solana.com"
+    return "https://api.devnet.solana.com"
+
+
+def get_solana_browser_rpc_url() -> str:
+    """Return a browser-safe Solana RPC URL for /sign and wallet extensions."""
+    explicit = os.getenv("SOLANA_BROWSER_RPC_URL", "").strip()
+    if explicit:
+        return explicit
+    cluster = get_solana_cluster()
+    if cluster == "mainnet-beta":
+        return "https://api.mainnet-beta.solana.com"
+    if cluster == "testnet":
+        return "https://api.testnet.solana.com"
+    return "https://api.devnet.solana.com"
+
+
+def get_solana_usdc_mint() -> str:
+    """Return the active SPL USDC mint (Circle Mainnet USDC on mainnet-beta, Devnet USDC otherwise)."""
+    explicit = os.getenv("SOLANA_USDC_MINT", "").strip()
+    if explicit:
+        return explicit
+    return MAINNET_USDC_MINT if is_mainnet() else DEVNET_USDC_MINT
+
+
+def get_priority_fee_microlamports() -> int:
+    """Return ComputeBudget priority fee per CU (defaults to 5000 microlamports on Mainnet, 0 on Devnet)."""
+    raw = os.getenv("SOLANA_PRIORITY_FEE_MICROLAMPORTS", "").strip()
+    if raw:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            pass
+    return 5000 if is_mainnet() else 0
+
+
 WALLET_ENCRYPTION_KEY = os.getenv("WALLET_ENCRYPTION_KEY", "").strip()
-SOLANA_RPC_URL = os.getenv("SOLANA_RPC_URL", "https://api.devnet.solana.com").strip()
-SOLANA_CLUSTER = os.getenv("SOLANA_CLUSTER", "devnet").strip()
+SOLANA_CLUSTER = get_solana_cluster()
+SOLANA_RPC_URL = get_solana_rpc_url()
+SOLANA_BROWSER_RPC_URL = get_solana_browser_rpc_url()
+SOLANA_PRIORITY_FEE_MICROLAMPORTS = get_priority_fee_microlamports()
 SOL_NAIRA_RATE = float(os.getenv("SOL_NAIRA_RATE", "93500.0").strip())
 
 # Merchant, Supabase, Pollar & Public Cloud Portal Configuration
@@ -59,7 +125,7 @@ SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
 SUPABASE_PUBLISHABLE_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY", os.getenv("SUPABASE_ANON_KEY", "")).strip()
 POLLAR_TX_POLL_INTERVAL = float(os.getenv("POLLAR_TX_POLL_INTERVAL", "5.0").strip())
-SOLANA_USDC_MINT = os.getenv("SOLANA_USDC_MINT", "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU").strip()
+SOLANA_USDC_MINT = get_solana_usdc_mint()
 MERCHANT_EMAIL = os.getenv("MERCHANT_EMAIL", "daniyung07@gmail.com").strip().lower()
 ALLOW_SELF_COMMANDS = os.getenv("ALLOW_SELF_COMMANDS", "true").strip().lower() in ("1", "true", "yes")
 ENABLE_VOICE_RECEIPTS = os.getenv("ENABLE_VOICE_RECEIPTS", "false").strip().lower() in ("1", "true", "yes")

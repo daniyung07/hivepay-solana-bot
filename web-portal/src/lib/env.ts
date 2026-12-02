@@ -31,14 +31,18 @@ function pickEnv(key: keyof RuntimeEnv, fallback = ''): string {
 }
 
 export const DEFAULT_DEVNET_USDC_MINT = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
+export const DEFAULT_MAINNET_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 
 export function getPortalConfig() {
+  const rawCluster = pickEnv('VITE_SOLANA_CLUSTER', 'devnet').toLowerCase();
+  const cluster = rawCluster === 'mainnet' || rawCluster === 'main' ? 'mainnet-beta' : rawCluster;
+  const defaultUsdcMint = cluster === 'mainnet-beta' ? DEFAULT_MAINNET_USDC_MINT : DEFAULT_DEVNET_USDC_MINT;
   return {
     pollarApiKey: pickEnv('VITE_POLLAR_PUBLISHABLE_KEY', ''),
     supabaseUrl: pickEnv('VITE_SUPABASE_URL', ''),
     supabasePublishableKey: pickEnv('VITE_SUPABASE_PUBLISHABLE_KEY', ''),
-    usdcMint: pickEnv('VITE_SOLANA_USDC_MINT', DEFAULT_DEVNET_USDC_MINT),
-    cluster: pickEnv('VITE_SOLANA_CLUSTER', 'devnet').toLowerCase(),
+    usdcMint: pickEnv('VITE_SOLANA_USDC_MINT', defaultUsdcMint),
+    cluster,
     botApiUrl: pickEnv('VITE_BOT_API_URL', '').replace(/\/+$/, ''),
   };
 }

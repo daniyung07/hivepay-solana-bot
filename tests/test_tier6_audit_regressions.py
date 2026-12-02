@@ -572,3 +572,89 @@ def test_t6_06_playwright_mobile_and_desktop_ui_flows(tmp_path):
             os.environ.pop("SOLANA_DB_PATH", None)
         else:
             os.environ["SOLANA_DB_PATH"] = old_db_env
+
+
+def test_t6_07_mainnet_safety_guards_priority_fees_and_usdc_mint(isolated_env, monkeypatch):
+    """T6-07: Switching SOLANA_CLUSTER=mainnet-beta blocks free SOL drips, enables priority fees,
+    auto-selects Circle Mainnet USDC, enforces WALLET_ENCRYPTION_KEY, and eliminates Devnet copy/URLs."""
+    import config as _cfg
+
+    monkeypatch.setenv("SOLANA_CLUSTER", "mainnet")
+    monkeypatch.delenv("SOLANA_RPC_URL", raising=False)
+    monkeypatch.delenv("SOLANA_USDC_MINT", raising=False)
+    monkeypatch.delenv("SOLANA_PRIORITY_FEE_MICROLAMPORTS", raising=False)
+    monkeypatch.setenv("SOLANA_BROWSER_RPC_URL", "https://mainnet.helius-rpc.com/?api-key=demo-public")
+    monkeypatch.setenv("WALLET_ENCRYPTION_KEY", "test-mainnet-encryption-secret-key-2026")
+
+    # 1. Config normalizes 'mainnet' -> 'mainnet-beta' and selects Circle Mainnet USDC + priority fees
+    assert _cfg.get_solana_cluster() == "mainnet-beta"
+    assert _cfg.is_mainnet() is True
+    assert _cfg.get_solana_rpc_url() == "https://api.mainnet-beta.solana.com"
+    assert _cfg.get_solana_usdc_mint() == "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+    assert _cfg.get_priority_fee_microlamports() == 5000
+
+    # 2. Explorer URLs have NO ?cluster=devnet suffix on Mainnet
+    pk = str(Keypair().pubkey())
+    assert "?cluster=" not in solana_engine.build_address_explorer_url(pk)
+    assert "?cluster=" not in solana_engine.build_tx_explorer_url("5" * 88)
+
+    # 3. request_airdrop_or_drip MUST hard-fail on Mainnet without ever touching Master Treasury
+    with patch.object(solana_engine, "send_sol") as mock_send:
+        with pytest.raises(solana_engine.SolanaEngineError, match="disabled on Solana Mainnet"):
+            solana_engine.request_airdrop_or_drip(pk, drip_sol=0.5)
+        mock_send.assert_not_called()
+
+    # 4. New WhatsApp custodial wallet setup & _ensure_sender_wallet MUST NOT drip welcome SOL on Mainnet
+    with patch.object(solana_engine, "request_airdrop_or_drip") as mock_drip:
+        res = command_router._complete_custodial_onboarding("+2348077788899", overwrite=True, attempt_drip=True)
+        _, banner = command_router._ensure_sender_wallet("+2348077788800")
+        mock_drip.assert_not_called()
+        assert "Mainnet" in (res.get("reply_text") or "")
+        assert "Devnet" not in (res.get("reply_text") or "")
+        assert "Mainnet" in banner and "Devnet" not in banner
+
+    # 5. Help & deposit copy must NOT mention Devnet on Mainnet
+    help_reply = command_router._handle_help()["reply_text"]
+    assert "Solana Mainnet" in help_reply and "Devnet" not in help_reply
+
+    # 6. Priority fee ComputeBudget instructions are prepended on Mainnet
+    ixs = solana_engine._build_transfer_instructions(Keypair().pubkey(), Keypair().pubkey(), 10_000)
+    assert len(ixs) == 3, f"Expected 2 ComputeBudget + 1 transfer ix on Mainnet, got {len(ixs)}"
+    assert solana_engine._effective_fee_lamports() > 5_000
+
+    # 7. Public runtime-info, /config.js, and /sign/{tx_id} all expose Mainnet settings + browser RPC
+    client = TestClient(server.app)
+    rt = client.get("/api/public/runtime-info").json()
+    assert rt["solana_cluster"] == "mainnet-beta" and rt["is_devnet"] is False
+    assert rt["usdc_mint"] == "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+    assert rt["browser_rpc_url"] == "https://mainnet.helius-rpc.com/?api-key=demo-public"
+
+    cfg_js = client.get("/env-config.js").text
+    assert '"VITE_SOLANA_CLUSTER": "mainnet-beta"' in cfg_js
+    assert '"VITE_SOLANA_USDC_MINT": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"' in cfg_js
+
+    sign_html = server._render_sign_page_html(
+        {
+            "id": "tx_mainnet_01",
+            "sender_handle": "@alice",
+            "sender_pubkey": pk,
+            "recipient_handle": "@bob",
+            "recipient_pubkey": str(Keypair().pubkey()),
+            "amount_sol": 0.1,
+            "tx_type": "SEND",
+            "status": "AWAITING_SIGNATURE",
+            "unsigned_tx_b64": "AAAA",
+            "solana_pay_url": f"solana:{pk}?amount=0.1",
+            "memo": "Mainnet sign check",
+        }
+    )
+    assert "https://mainnet.helius-rpc.com/?api-key=demo-public" in sign_html
+    assert "MAINNET-BETA" in sign_html
+
+    # 8. Missing WALLET_ENCRYPTION_KEY on Mainnet MUST fail fast (no silent ephemeral .wallet_key!)
+    monkeypatch.delenv("WALLET_ENCRYPTION_KEY", raising=False)
+    monkeypatch.setattr(solana_db, "WALLET_ENCRYPTION_KEY", "")
+    monkeypatch.delenv("ALLOW_EPHEMERAL_MAINNET_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="WALLET_ENCRYPTION_KEY is required"):
+        solana_db._get_fernet()
+

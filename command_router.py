@@ -18,7 +18,26 @@ from urllib.parse import quote, urlparse
 
 from solders.keypair import Keypair
 
-from config import MERCHANT_EMAIL, PUBLIC_BASE_URL, SOLANA_CLUSTER, SOLANA_USDC_MINT, SOL_NAIRA_RATE, WALLET_ENCRYPTION_KEY, WEB_PORTAL_URL
+from config import (
+    MERCHANT_EMAIL,
+    PUBLIC_BASE_URL,
+    SOLANA_CLUSTER,
+    SOLANA_USDC_MINT,
+    SOL_NAIRA_RATE,
+    WALLET_ENCRYPTION_KEY,
+    WEB_PORTAL_URL,
+    get_solana_cluster,
+    is_mainnet,
+)
+
+
+def _cluster_label() -> str:
+    c = get_solana_cluster()
+    if c == "mainnet-beta":
+        return "Mainnet"
+    if c == "testnet":
+        return "Testnet"
+    return "Devnet"
 import paystack_engine
 from paystack_engine import PaystackError
 import solana_db
@@ -590,11 +609,12 @@ def _complete_custodial_onboarding(
     attempt_drip: bool = True,
     merchant_id: Optional[int] = None,
 ) -> Dict[str, Optional[str]]:
-    """Create (or switch to) an encrypted custodial wallet, drip welcome SOL, and resume pending work."""
+    """Create (or switch to) an encrypted custodial wallet, drip welcome SOL on Devnet, and resume pending work."""
     _, settings = _resolve_active_merchant_context(merchant_id)
-    effective_drip = attempt_drip and bool(settings.get("enable_welcome_drip", True))
+    effective_drip = (not is_mainnet()) and attempt_drip and bool(settings.get("enable_welcome_drip", True))
     user = solana_db.create_custodial_user(norm_sender, overwrite=overwrite)
     explorer_url = solana_engine.build_address_explorer_url(user["pubkey"])
+    clabel = _cluster_label()
 
     drip_line = ""
     if effective_drip:
@@ -604,14 +624,18 @@ def _complete_custodial_onboarding(
                 drip_sol=DEFAULT_WELCOME_DRIP_SOL,
             )
             drip_line = (
-                f"• *Welcome Drip:* *{drip_res['amount_sol']} SOL* funded on Devnet!\n"
+                f"• *Welcome Drip:* *{drip_res['amount_sol']} SOL* funded on {clabel}!\n"
                 f"🔗 *Funding TX:* {drip_res['explorer_url']}\n"
             )
         except SolanaEngineError as exc:
             logger.warning("Auto-funding failed for custodial user %s: %s", user["handle"], exc)
             drip_line = (
-                f"• *Devnet Faucet:* _(Auto-drip busy; fund `{user['pubkey']}` on Devnet to send SOL.)_\n"
+                f"• *{clabel} Faucet:* _(Auto-drip busy; fund `{user['pubkey']}` on {clabel} to send SOL.)_\n"
             )
+    elif is_mainnet():
+        drip_line = (
+            f"• *Network:* Solana Mainnet _(send SOL to `{user['pubkey']}` or type `Buy 0.1 SOL` to fund)_\n"
+        )
 
     banner = (
         f"🎉 *Custodial Wallet Ready ({user['handle']})!*\n"
@@ -806,13 +830,14 @@ def _ensure_sender_wallet(
     settings: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, Any], str]:
     """
-    Fetch or create the sender's Solana Devnet wallet.
-    If the wallet is brand-new, automatically trigger a 0.5 SOL Devnet airdrop
-    or Master Treasury drip when enabled in settings.
+    Fetch or create the sender's Solana wallet.
+    On Devnet/Testnet, if the wallet is brand-new, automatically trigger a 0.5 SOL
+    airdrop or Master Treasury drip when enabled in settings. Never drips on Mainnet.
     """
     user = solana_db.get_or_create_user(sender_handle)
     onboarding_banner = ""
-    allow_drip = True if settings is None else bool(settings.get("enable_welcome_drip", True))
+    clabel = _cluster_label()
+    allow_drip = (not is_mainnet()) and (True if settings is None else bool(settings.get("enable_welcome_drip", True)))
 
     if user["is_new"] and allow_drip:
         try:
@@ -821,19 +846,19 @@ def _ensure_sender_wallet(
                 drip_sol=DEFAULT_WELCOME_DRIP_SOL,
             )
             onboarding_banner = (
-                f"🎉 *Welcome {user['handle']}!* A new Solana Devnet wallet was created for you "
+                f"🎉 *Welcome {user['handle']}!* A new Solana {clabel} wallet was created for you "
                 f"and auto-funded with *{drip_res['amount_sol']} SOL*.\n"
                 f"🔗 Funding TX: {drip_res['explorer_url']}\n\n"
             )
         except SolanaEngineError as exc:
             logger.warning("Auto-funding failed for new user %s: %s", user["handle"], exc)
             onboarding_banner = (
-                f"🎉 *Welcome {user['handle']}!* Your Solana Devnet wallet has been created.\n"
-                f"⚠️ _(Auto-drip busy; fund `{user['pubkey']}` on Devnet to send SOL.)_\n\n"
+                f"🎉 *Welcome {user['handle']}!* Your Solana {clabel} wallet has been created.\n"
+                f"⚠️ _(Auto-drip busy; fund `{user['pubkey']}` on {clabel} to send SOL.)_\n\n"
             )
     elif user["is_new"]:
         onboarding_banner = (
-            f"🎉 *Welcome {user['handle']}!* Your Solana Devnet wallet `{user['pubkey']}` is ready.\n\n"
+            f"🎉 *Welcome {user['handle']}!* Your Solana {clabel} wallet `{user['pubkey']}` is ready.\n\n"
         )
 
     return user, onboarding_banner
@@ -1160,13 +1185,14 @@ def _handle_start(
                     f"3️⃣ *Or sign in with Google/Passkey:* {pollar_url}",
                 ]
             )
+        deposit_hint = "• *Deposit* — Fund wallet via Main Wallet or Paystack" if is_mainnet() else "• *Deposit* — Fund wallet or claim Devnet SOL"
         lines.extend(
             [
                 "",
                 "⚡ *Just chat naturally — try saying:*",
                 "• *Check my balance* — View wallet & SOL balance",
                 "• *Buy 0.1 SOL* — Buy SOL with Naira",
-                "• *Deposit* — Fund wallet or claim Devnet SOL",
+                deposit_hint,
                 "• *My wallet* — Manage wallet mode",
                 "• *Help* — Full menu",
             ]
@@ -1174,6 +1200,7 @@ def _handle_start(
         return {"reply_text": "\n".join(lines), "voice_file": None}
 
     mode_label = _wallet_mode_label(existing.get("wallet_type", "custodial"))
+    deposit_hint_back = "• *Deposit* — View deposit QR or buy with Naira" if is_mainnet() else "• *Deposit* — View deposit QR or Devnet faucet"
     lines = [
         f"👋 *Welcome back to {bot_name}!*",
         f"• *Wallet:* `{existing['pubkey']}`",
@@ -1182,7 +1209,7 @@ def _handle_start(
         "⚡ *Just chat naturally — try saying:*",
         "• *Check my balance* — Check live SOL balance",
         "• *Buy 0.1 SOL* — Buy SOL with Naira",
-        "• *Deposit* — View deposit QR or Devnet faucet",
+        deposit_hint_back,
         "• *My wallet* — Switch or inspect wallet",
         "• *Help* — Full menu",
     ]
@@ -1207,11 +1234,16 @@ def _handle_help(settings: Optional[Dict[str, Any]] = None) -> Dict[str, Optiona
         lines.append("• *Switch to Easy Wallet* — Use an encrypted bot-managed wallet.")
     if allowed_modes != "custodial_only":
         lines.append("• *Connect <pubkey>* — Connect your external Phantom/Solflare address.")
+    help_dep_line = (
+        "• *Deposit* — View deposit address/QR or fund with Naira via Paystack."
+        if is_mainnet()
+        else "• *Deposit* / *Claim Devnet SOL* — View deposit QR, buy with Naira, or get test SOL."
+    )
     lines.extend(
         [
             "• *Verify [tx_id] [sig]* — Verify a signed self-custody transaction on-chain.",
             "• *Check my balance* — View your wallet address, mode, and live SOL balance.",
-            "• *Deposit* / *Claim Devnet SOL* — View deposit QR, buy with Naira, or get test SOL.",
+            help_dep_line,
             "• *Withdraw <amount|all> <phantom_address>* — Withdraw SOL to Phantom anytime.",
             "• *Swap <amount> <FROM> to <TO>* — Swap 36+ Solana coins (SOL, USDC, BTC, ETH, BONK, JUP, WIF, JTO, PENGU...) or any SPL mint via Jupiter. Send *!tokens* for full list.",
             "• *Sell <amount> SOL [account] [bank]* — Cash out SOL straight to your Naira bank account.",
@@ -1259,7 +1291,7 @@ def _handle_help(settings: Optional[Dict[str, Any]] = None) -> Dict[str, Optiona
         [
             "",
             f"⚙️ *Active Options:* Voice Receipts `{voice_tag}` • Receipt OCR `{ocr_tag}`",
-            "🔊 _Powered by Solana Devnet & Paystack_",
+            f"🔊 _Powered by Solana {_cluster_label()} & Paystack_",
         ]
     )
     return {"reply_text": "\n".join(lines), "voice_file": None}
@@ -1301,7 +1333,7 @@ def _handle_deposit(
     pubkey = user["pubkey"]
     mode_label = _wallet_mode_label(user.get("wallet_type", "custodial"))
     arg = (args_text or "").strip().lower()
-    cluster = (os.getenv("SOLANA_CLUSTER", SOLANA_CLUSTER) or "devnet").strip().lower()
+    cluster = get_solana_cluster()
 
     if arg in ("faucet", "airdrop", "drip"):
         if cluster == "mainnet-beta":
@@ -1350,13 +1382,14 @@ def _handle_deposit(
         else ""
     )
 
+    usdc_label = "USDC" if is_mainnet() else "Devnet USDC"
     reply_text = (
         f"{banner}"
         f"💰 *Add Funds / Deposit to Your Wallet ({mode_label})*\n"
         f"• *Your Address:* `{pubkey}`\n"
         f"• *Current Balance:* *{bal_text}*\n\n"
         f"1️⃣ *Transfer from Phantom / Any Exchange:*\n"
-        f"   • Send SOL or Devnet USDC directly to `{pubkey}` anytime.\n"
+        f"   • Send SOL or {usdc_label} directly to `{pubkey}` anytime.\n"
         f"   • Wallet link: `solana:{pubkey}`\n\n"
         f"2️⃣ *Instant Naira Top-Up (OPay / Bank / Card via Paystack):*\n"
         f"   • Reply `!buy <amount>` _(e.g. `!buy 0.1`)_ to pay with OPay or card and receive SOL instantly."
@@ -1608,7 +1641,7 @@ def _handle_send(
             f"⚡ *Gasless Pollar Payment Ready ({amount_sol:g} {token_name})*\n"
             f"• *To:* {recipient_display}\n"
             f"• *Destination:* `{recipient_pubkey}`\n"
-            f"• *Token:* `{token_name}` _(Solana Devnet — Sponsored Gas)_\n"
+            f"• *Token:* `{token_name}` _(Solana {_cluster_label()} — Sponsored Gas)_\n"
             f"• *Checkout ID:* `{pollar_tx['id']}`\n\n"
             f"💳 *Tap to Approve & Pay (Google / Email / Phantom):*\n"
             f"{pay_link}"
@@ -1673,7 +1706,7 @@ def _handle_send(
 
     reply_text = (
         f"{banner}"
-        f"✅ *Transfer Confirmed on Solana Devnet!*\n"
+        f"✅ *Transfer Confirmed on Solana {_cluster_label()}!*\n"
         f"• *From:* {sender_user['handle']}\n"
         f"• *To:* {recipient_display}\n"
         f"• *Amount:* *{amount_sol:g} SOL*\n"
@@ -2487,10 +2520,11 @@ def _handle_buy_or_request(
     non_sol_buy_tok = re.search(r"(?i)\b\d+(?:\.\d+)?\s*(usdc|usdt|btc|eth|bnb|matic)\b", text)
     if non_sol_buy_tok:
         tok_name = non_sol_buy_tok.group(1).upper()
+        usdc_label = "USDC" if is_mainnet() else "Devnet USDC"
         return {
             "reply_text": (
                 f"ℹ️ *SOL Checkout Only:* `!buy` currently sells *SOL* via Naira/Paystack, not *{tok_name}*.\n"
-                "• To send Devnet USDC, use `!usdc <amount> <@user>` (e.g. `!usdc 5 @friend`)."
+                f"• To send {usdc_label}, use `!usdc <amount> <@user>` (e.g. `!usdc 5 @friend`)."
             ),
             "voice_file": None,
         }
@@ -2731,7 +2765,7 @@ def _handle_paid(
         explorer_url = (
             solana_engine.build_tx_explorer_url(tx_sig)
             if tx_sig
-            else "https://explorer.solana.com/?cluster=devnet"
+            else f"https://explorer.solana.com/{solana_engine._cluster_query_suffix()}"
         )
         return {
             "reply_text": (
@@ -2851,7 +2885,7 @@ def _handle_paid(
                     f"{banner}"
                     f"⚠️ *Payment Confirmed, but Merchant Treasury is Busy*\n"
                     f"We verified your payment of ₦{amount_naira:,.2f}, but the shop treasury is currently "
-                    f"waiting on a Devnet liquidity refill. An admin has been alerted to deliver your "
+                    f"waiting on a SOL liquidity refill. An admin has been alerted to deliver your "
                     f"*{amount_sol:g} SOL* immediately.\n"
                     f"Order Ref: `{ref}`"
                 ),
@@ -2895,7 +2929,7 @@ def _handle_paid(
 
         spoken_summary = (
             f"Payment confirmed. {amount_sol:g} Solana has been "
-            f"transferred to your wallet on Devnet."
+            f"transferred to your wallet on Solana {_cluster_label()}."
         )
         voice_path = _maybe_generate_voice(spoken_summary, "buy_delivered", settings=settings)
 
@@ -3455,7 +3489,7 @@ def _handle_stock(
         reply_text = (
             f"{banner}"
             f"🛒 *Available Purchasing Limit*\n"
-            f"• *Status:* Restocking Devnet inventory shortly.\n"
+            f"• *Status:* Restocking SOL inventory shortly.\n"
             f"• *Current Rate:* *₦{rate:,.0f} / SOL*\n\n"
             f"👉 Check back in a few minutes to purchase SOL!"
         )
@@ -4365,7 +4399,7 @@ def _execute_routed_command(
         logger.error("Solana RPC timeout for %s on '%s': %s", norm_sender, cmd, exc)
         return {
             "reply_text": (
-                "⏳ *Solana Devnet RPC Busy*\n"
+                f"⏳ *Solana {_cluster_label()} RPC Busy*\n"
                 "The network took too long to respond. Please retry your command in a few seconds."
             ),
             "voice_file": None,
@@ -4375,7 +4409,7 @@ def _execute_routed_command(
         return {
             "reply_text": (
                 "🔄 *Transaction Blockhash Expired*\n"
-                "Solana Devnet was congested while confirming your transaction. Please try again."
+                f"Solana {_cluster_label()} was congested while confirming your transaction. Please try again."
             ),
             "voice_file": None,
         }

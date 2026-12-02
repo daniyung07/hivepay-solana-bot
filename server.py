@@ -317,7 +317,9 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
     solana_pay_url = tx.get("solana_pay_url", "")
     memo = tx.get("memo", "") or ""
     confirmed_sig = tx.get("confirmed_tx_sig") or ""
-    cluster = (os.getenv("SOLANA_CLUSTER", SOLANA_CLUSTER) or "devnet").strip().lower()
+    import config as _cfg
+    cluster = _cfg.get_solana_cluster()
+    browser_rpc_url = _cfg.get_solana_browser_rpc_url()
 
     status_badge_class = {
         "AWAITING_SIGNATURE": "hp-badge hp-badge-warn",
@@ -495,6 +497,7 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
         const UNSIGNED_TX_B64 = {_js_json(unsigned_tx_b64)};
         const SOLANA_PAY_URL = {_js_json(solana_pay_url)};
         const CLUSTER = {_js_json(cluster)};
+        const BROWSER_RPC_URL = {_js_json(browser_rpc_url)};
 
         window.addEventListener('DOMContentLoaded', () => {{
             const qrContainer = document.getElementById('solana-pay-qr');
@@ -603,9 +606,9 @@ def _render_sign_page_html(tx: Dict[str, Any]) -> str:
                     txSig = (result && result.signature) ? result.signature : String(result);
                 }} else if (typeof provider.signTransaction === 'function') {{
                     const signed = await provider.signTransaction(tx);
-                    const rpcUrl = CLUSTER === 'mainnet-beta'
+                    const rpcUrl = BROWSER_RPC_URL || (CLUSTER === 'mainnet-beta'
                         ? 'https://api.mainnet-beta.solana.com'
-                        : (CLUSTER === 'testnet' ? 'https://api.testnet.solana.com' : 'https://api.devnet.solana.com');
+                        : (CLUSTER === 'testnet' ? 'https://api.testnet.solana.com' : 'https://api.devnet.solana.com'));
                     const connection = new solanaWeb3.Connection(rpcUrl, 'confirmed');
                     txSig = await connection.sendRawTransaction(signed.serialize());
                 }} else {{
@@ -701,7 +704,7 @@ def api_public_runtime_info():
     """Return active Solana cluster flags and live bot WhatsApp contact digits for public UI."""
     import config as _cfg
 
-    cluster = (os.getenv("SOLANA_CLUSTER", SOLANA_CLUSTER) or "devnet").strip().lower()
+    cluster = _cfg.get_solana_cluster()
     bot_digits = ""
     try:
         online_sessions = solana_db.list_whatsapp_sessions(status_filter="ONLINE")
@@ -720,7 +723,8 @@ def api_public_runtime_info():
     return {
         "solana_cluster": cluster,
         "is_devnet": cluster != "mainnet-beta",
-        "usdc_mint": getattr(_cfg, "SOLANA_USDC_MINT", "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"),
+        "usdc_mint": _cfg.get_solana_usdc_mint(),
+        "browser_rpc_url": _cfg.get_solana_browser_rpc_url(),
         "whatsapp_number": bot_digits,
         "bot_phone": f"+{bot_digits}",
     }
@@ -1521,9 +1525,12 @@ def pollar_env_config_js():
         "VITE_SUPABASE_PUBLISHABLE_KEY": os.getenv("VITE_SUPABASE_PUBLISHABLE_KEY", "").strip()
         or str(web_env.get("VITE_SUPABASE_PUBLISHABLE_KEY") or "").strip()
         or getattr(_cfg, "SUPABASE_PUBLISHABLE_KEY", ""),
+        "VITE_SOLANA_CLUSTER": os.getenv("VITE_SOLANA_CLUSTER", "").strip()
+        or str(web_env.get("VITE_SOLANA_CLUSTER") or "").strip()
+        or _cfg.get_solana_cluster(),
         "VITE_SOLANA_USDC_MINT": os.getenv("VITE_SOLANA_USDC_MINT", "").strip()
         or str(web_env.get("VITE_SOLANA_USDC_MINT") or "").strip()
-        or getattr(_cfg, "SOLANA_USDC_MINT", "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"),
+        or _cfg.get_solana_usdc_mint(),
         "VITE_BOT_API_URL": "",
     }
     return Response(

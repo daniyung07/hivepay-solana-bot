@@ -13,7 +13,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Request
 
-from config import SOLANA_CLUSTER
+from config import SOLANA_CLUSTER, get_solana_cluster
 import solana_db
 import solana_engine
 from routers.deps import get_authenticated_context
@@ -51,7 +51,7 @@ def compute_merchant_gamification(
     """Compute live gamification state for an authenticated merchant."""
     mid = int(merchant["id"])
     if is_devnet is None:
-        cluster = (os.getenv("SOLANA_CLUSTER", SOLANA_CLUSTER) or "devnet").strip().lower()
+        cluster = get_solana_cluster()
         is_devnet = cluster != "mainnet-beta"
 
     bal_sol = wallet_balance_sol
@@ -91,7 +91,7 @@ def api_dashboard_gamification(request: Request):
     """Return the authenticated merchant's 4-step Launch Meter, Ranks, and 100-pt Trust Score."""
     ctx = get_authenticated_context(request)
     merchant = ctx["merchant"]
-    cluster = (os.getenv("SOLANA_CLUSTER", SOLANA_CLUSTER) or "devnet").strip().lower()
+    cluster = get_solana_cluster()
     is_devnet = cluster != "mainnet-beta"
     computed = compute_merchant_gamification(
         merchant=merchant,

@@ -22,7 +22,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 import httpx
 from pydantic import BaseModel
 
-from config import PUBLIC_BASE_URL, SESSION_TOKEN_TTL_DAYS, SOLANA_CLUSTER
+from config import PUBLIC_BASE_URL, SESSION_TOKEN_TTL_DAYS, SOLANA_CLUSTER, get_solana_cluster
 import otp_delivery
 import solana_db
 import solana_engine
@@ -614,7 +614,7 @@ def api_auth_me(request: Request):
     ctx = get_authenticated_context(request)
     merchant = ctx["merchant"]
     mid = int(merchant["id"])
-    cluster = (os.getenv("SOLANA_CLUSTER", SOLANA_CLUSTER) or "devnet").strip().lower()
+    cluster = get_solana_cluster()
     is_devnet = cluster != "mainnet-beta"
 
     balance_sol: Optional[float] = None

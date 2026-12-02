@@ -26,8 +26,8 @@ def api_pollar_public_config():
         "supabase_enabled": supabase_bridge.is_supabase_enabled(),
         "supabase_url": getattr(_cfg, "SUPABASE_URL", ""),
         "supabase_publishable_key": getattr(_cfg, "SUPABASE_PUBLISHABLE_KEY", ""),
-        "usdc_mint": getattr(_cfg, "SOLANA_USDC_MINT", ""),
-        "cluster": getattr(_cfg, "SOLANA_CLUSTER", "devnet"),
+        "usdc_mint": _cfg.get_solana_usdc_mint(),
+        "cluster": _cfg.get_solana_cluster(),
     }
 
 
@@ -181,7 +181,7 @@ async def api_pollar_prepare_direct_tx(tx_id: str, request: Request):
         except solana_engine.SolanaEngineError as err:
             raise HTTPException(status_code=400, detail=str(err))
 
-    usdc_mint = getattr(_cfg, "SOLANA_USDC_MINT", "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU")
+    usdc_mint = _cfg.get_solana_usdc_mint()
     pay_url = solana_engine.build_solana_pay_url(
         recipient_pubkey_str=recipient,
         amount_sol=amt,

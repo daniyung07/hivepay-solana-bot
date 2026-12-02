@@ -18,7 +18,7 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 
-from config import SOLANA_CLUSTER
+from config import SOLANA_CLUSTER, get_solana_cluster
 import solana_db
 from routers.deps import get_authenticated_context, get_session_manager
 from routers.gamification import build_gamification_payload
@@ -80,7 +80,7 @@ async def api_dashboard_stream(request: Request):
     mid = int(merchant["id"])
     once = (request.query_params.get("once") or "").strip().lower() in ("1", "true", "yes")
     notif_ready = (request.query_params.get("notif") or "").strip().lower() in ("1", "true", "yes")
-    cluster = (os.getenv("SOLANA_CLUSTER", SOLANA_CLUSTER) or "devnet").strip().lower()
+    cluster = get_solana_cluster()
     is_devnet = cluster != "mainnet-beta"
 
     def _build_snapshot():

@@ -18,6 +18,7 @@ from solana.rpc.api import Client
 from solana.rpc.commitment import Confirmed
 from solana.rpc.core import RPCException
 from solana.rpc.types import TxOpts
+from solders.compute_budget import set_compute_unit_limit, set_compute_unit_price
 from solders.keypair import Keypair
 from solders.message import Message, MessageV0
 from solders.pubkey import Pubkey
@@ -26,12 +27,16 @@ from solders.system_program import TransferParams, transfer
 from solders.transaction import Transaction, VersionedTransaction
 from solders.transaction_status import TransactionConfirmationStatus
 
-from config import SOLANA_CLUSTER, SOLANA_RPC_URL
-
-try:
-    from config import SOLANA_USDC_MINT
-except ImportError:
-    SOLANA_USDC_MINT = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
+from config import (
+    SOLANA_CLUSTER,
+    SOLANA_RPC_URL,
+    SOLANA_USDC_MINT,
+    get_priority_fee_microlamports,
+    get_solana_cluster,
+    get_solana_rpc_url,
+    get_solana_usdc_mint,
+    is_mainnet,
+)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -151,13 +156,19 @@ class BlockhashExpiredError(SolanaEngineError):
     """Raised when a transaction blockhash expires before on-chain confirmation."""
 
 
-def get_rpc_client(rpc_url: str = DEVNET_RPC_URL) -> Client:
+def _resolve_rpc_url(rpc_url: Optional[str] = None) -> str:
+    """Resolve the active Solana RPC URL dynamically from env/config when not overridden."""
+    cleaned = (rpc_url or "").strip() if isinstance(rpc_url, str) else ""
+    return cleaned or get_solana_rpc_url()
+
+
+def get_rpc_client(rpc_url: Optional[str] = None) -> Client:
     """Create a configured Solana RPC client connected to the configured cluster."""
-    return Client(rpc_url, timeout=RPC_TIMEOUT_SECONDS)
+    return Client(_resolve_rpc_url(rpc_url), timeout=RPC_TIMEOUT_SECONDS)
 
 
 def _cluster_query_suffix() -> str:
-    cluster = (os.getenv("SOLANA_CLUSTER", SOLANA_CLUSTER) or "devnet").strip().lower()
+    cluster = get_solana_cluster()
     if cluster == "mainnet-beta":
         return ""
     return f"?cluster={urllib.parse.quote(cluster)}"
@@ -281,11 +292,12 @@ def _classify_rpc_error(exc: Exception) -> SolanaEngineError:
     """Translate raw RPC or HTTP errors into clear, actionable engine exceptions."""
     msg = str(exc)
     lower_msg = msg.lower()
+    cluster_name = "Mainnet" if is_mainnet() else "Devnet"
 
     if isinstance(exc, (httpx.TimeoutException, httpx.ConnectError, TimeoutError)) or (
         "timed out" in lower_msg or "timeout" in lower_msg or "connection" in lower_msg
     ):
-        return NetworkTimeoutError(f"Solana Devnet RPC timed out or is unreachable: {msg}")
+        return NetworkTimeoutError(f"Solana {cluster_name} RPC timed out or is unreachable: {msg}")
 
     if "blockhash not found" in lower_msg or "block height exceeded" in lower_msg or "expired" in lower_msg:
         return BlockhashExpiredError(f"Transaction blockhash expired before confirmation: {msg}")
@@ -295,22 +307,23 @@ def _classify_rpc_error(exc: Exception) -> SolanaEngineError:
         or "insufficient lamports" in lower_msg
         or "attempt to debit an account but found no record" in lower_msg
     ):
-        return InsufficientFundsError(f"Insufficient Devnet SOL balance for transaction: {msg}")
+        return InsufficientFundsError(f"Insufficient SOL balance for transaction: {msg}")
 
     return SolanaEngineError(f"Solana RPC error: {msg}")
 
 
-def get_balance_lamports(pubkey_str: Union[str, Pubkey], rpc_url: str = DEVNET_RPC_URL) -> int:
+def get_balance_lamports(pubkey_str: Union[str, Pubkey], rpc_url: Optional[str] = None) -> int:
     """Fetch the raw wallet balance in lamports (1 SOL = 1,000,000,000 lamports)."""
     pubkey = _parse_pubkey(pubkey_str)
-    cache_key = (str(pubkey), rpc_url)
+    resolved_rpc = _resolve_rpc_url(rpc_url)
+    cache_key = (str(pubkey), resolved_rpc)
     now = time.monotonic()
     with _BALANCE_CACHE_LOCK:
         cached = _BALANCE_LAMPORTS_CACHE.get(cache_key)
         if cached and (now - cached[0]) < _BALANCE_CACHE_TTL_SECONDS:
             return cached[1]
 
-    client = Client(rpc_url, timeout=READ_RPC_TIMEOUT_SECONDS)
+    client = Client(resolved_rpc, timeout=READ_RPC_TIMEOUT_SECONDS)
     try:
         resp = client.get_balance(pubkey, commitment=Confirmed)
         val = int(resp.value)
@@ -321,7 +334,7 @@ def get_balance_lamports(pubkey_str: Union[str, Pubkey], rpc_url: str = DEVNET_R
         raise _classify_rpc_error(exc) from exc
 
 
-def get_balance(pubkey_str: Union[str, Pubkey], rpc_url: str = DEVNET_RPC_URL) -> float:
+def get_balance(pubkey_str: Union[str, Pubkey], rpc_url: Optional[str] = None) -> float:
     """Fetch the wallet balance converted to SOL."""
     lamports = get_balance_lamports(pubkey_str, rpc_url=rpc_url)
     return round(lamports / LAMPORTS_PER_SOL, 9)
@@ -330,15 +343,16 @@ def get_balance(pubkey_str: Union[str, Pubkey], rpc_url: str = DEVNET_RPC_URL) -
 def get_usdc_balance(
     pubkey_str: Union[str, Pubkey],
     usdc_mint: Optional[str] = None,
-    rpc_url: str = DEVNET_RPC_URL,
+    rpc_url: Optional[str] = None,
 ) -> float:
     """Fetch the SPL USDC token balance for a wallet address via Solana JSON-RPC."""
     pubkey = _parse_pubkey(pubkey_str)
-    mint = (usdc_mint or SOLANA_USDC_MINT or "").strip()
+    mint = (usdc_mint or get_solana_usdc_mint() or "").strip()
     if not mint:
         return 0.0
 
-    cache_key = (str(pubkey), mint, rpc_url)
+    resolved_rpc = _resolve_rpc_url(rpc_url)
+    cache_key = (str(pubkey), mint, resolved_rpc)
     now = time.monotonic()
     with _BALANCE_CACHE_LOCK:
         cached = _USDC_BALANCE_CACHE.get(cache_key)
@@ -357,7 +371,7 @@ def get_usdc_balance(
     }
 
     try:
-        resp = httpx.post(rpc_url, json=payload, timeout=READ_RPC_TIMEOUT_SECONDS)
+        resp = httpx.post(resolved_rpc, json=payload, timeout=READ_RPC_TIMEOUT_SECONDS)
         resp.raise_for_status()
         data = resp.json()
         if not isinstance(data, dict) or data.get("error"):
@@ -388,11 +402,30 @@ def get_usdc_balance(
         return 0.0
 
 
+def _build_transfer_instructions(sender_pubkey: Pubkey, recipient_pubkey: Pubkey, lamports: int) -> list:
+    """Build transfer instruction list, prepending ComputeBudget priority fees when configured (Mainnet)."""
+    ixs = []
+    priority_fee = get_priority_fee_microlamports()
+    if priority_fee > 0:
+        ixs.append(set_compute_unit_limit(50_000))
+        ixs.append(set_compute_unit_price(priority_fee))
+    ixs.append(
+        transfer(
+            TransferParams(
+                from_pubkey=sender_pubkey,
+                to_pubkey=recipient_pubkey,
+                lamports=lamports,
+            )
+        )
+    )
+    return ixs
+
+
 def _send_lamports_v0(
     sender_keypair: Keypair,
     recipient_pubkey: Pubkey,
     lamports: int,
-    rpc_url: str = DEVNET_RPC_URL,
+    rpc_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Core V0 transaction builder, signer, broadcaster, and confirmer.
@@ -407,13 +440,11 @@ def _send_lamports_v0(
 
     for attempt in range(1, MAX_CONFIRM_RETRIES + 1):
         try:
-            # 1. Build SystemProgram transfer instruction
-            ix = transfer(
-                TransferParams(
-                    from_pubkey=sender_keypair.pubkey(),
-                    to_pubkey=recipient_pubkey,
-                    lamports=lamports,
-                )
+            # 1. Build SystemProgram transfer instructions (with ComputeBudget priority fees on Mainnet)
+            ixs = _build_transfer_instructions(
+                sender_pubkey=sender_keypair.pubkey(),
+                recipient_pubkey=recipient_pubkey,
+                lamports=lamports,
             )
 
             # 2. Fetch fresh recent blockhash & last valid block height
@@ -424,7 +455,7 @@ def _send_lamports_v0(
             # 3. Compile MessageV0 and sign VersionedTransaction
             msg = MessageV0.try_compile(
                 payer=sender_keypair.pubkey(),
-                instructions=[ix],
+                instructions=ixs,
                 address_lookup_table_accounts=[],
                 recent_blockhash=recent_blockhash,
             )
@@ -481,14 +512,21 @@ def _send_lamports_v0(
     raise last_error or SolanaEngineError("Transaction failed after maximum retry attempts.")
 
 
+def _effective_fee_lamports(base_fee: int = DEFAULT_FEE_LAMPORTS) -> int:
+    """Return total base + priority fee lamports needed for a transfer on the active cluster."""
+    pf = get_priority_fee_microlamports()
+    priority_lamports = (50_000 * pf + 999_999) // 1_000_000 if pf > 0 else 0
+    return max(5_000, int(base_fee)) + priority_lamports
+
+
 def send_sol(
     sender_keypair: Keypair,
     recipient_pubkey_str: Union[str, Pubkey],
     amount_sol: float,
-    rpc_url: str = DEVNET_RPC_URL,
+    rpc_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Send SOL on Solana Devnet using a VersionedTransaction (MessageV0).
+    Send SOL on the active Solana cluster using a VersionedTransaction (MessageV0).
 
     Args:
         sender_keypair: Signer Keypair paying the amount and network fee.
@@ -508,7 +546,7 @@ def send_sol(
 
     # Pre-flight balance check to fail fast with a clear message before hitting RPC broadcast
     available_lamports = get_balance_lamports(sender_keypair.pubkey(), rpc_url=rpc_url)
-    required_lamports = lamports + DEFAULT_FEE_LAMPORTS
+    required_lamports = lamports + _effective_fee_lamports()
 
     if available_lamports < required_lamports:
         avail_sol = available_lamports / LAMPORTS_PER_SOL
@@ -529,22 +567,29 @@ def send_sol(
 def request_airdrop_or_drip(
     pubkey_str: Union[str, Pubkey],
     drip_sol: float = 0.5,
-    rpc_url: str = DEVNET_RPC_URL,
+    rpc_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Fund a new Devnet wallet.
+    Fund a new Devnet/Testnet wallet.
+    Permanently blocked on Solana Mainnet to prevent draining real treasury SOL.
     First tries the public Solana Devnet airdrop faucet; if rate-limited or offline,
     automatically drips `drip_sol` from the Master Devnet Treasury wallet (.env).
 
     Returns:
         dict with 'signature', 'explorer_url', 'amount_sol', and 'method' ('airdrop' or 'master_drip').
     """
+    if is_mainnet():
+        raise SolanaEngineError(
+            "Faucet and welcome SOL drips are disabled on Solana Mainnet to protect real treasury funds."
+        )
+
     if drip_sol <= 0:
         raise SolanaEngineError("Drip amount must be greater than 0 SOL.")
 
+    resolved_rpc = _resolve_rpc_url(rpc_url)
     target_pubkey = _parse_pubkey(pubkey_str)
     lamports = int(round(drip_sol * LAMPORTS_PER_SOL))
-    client = Client(rpc_url, timeout=6.0)
+    client = Client(resolved_rpc, timeout=6.0)
 
     # Attempt 1: Public Solana Devnet Faucet Airdrop
     try:
@@ -563,7 +608,7 @@ def request_airdrop_or_drip(
         # Public faucet frequently rate-limits (HTTP 429); fall back to Master Treasury drip
         pass
 
-    # Attempt 2: Fallback Drip from Master Treasury Keypair
+    # Attempt 2: Fallback Drip from Master Treasury Keypair (Devnet/Testnet only)
     try:
         master_kp = _load_master_keypair()
         if str(master_kp.pubkey()) == str(target_pubkey):
@@ -574,7 +619,7 @@ def request_airdrop_or_drip(
             sender_keypair=master_kp,
             recipient_pubkey_str=target_pubkey,
             amount_sol=drip_sol,
-            rpc_url=rpc_url,
+            rpc_url=resolved_rpc,
         )
         clear_balance_cache(target_pubkey)
         tx_result["method"] = "master_drip"
@@ -590,7 +635,7 @@ def fund_escrow(
     creator_keypair: Keypair,
     escrow_keypair: Keypair,
     amount_sol: float,
-    rpc_url: str = DEVNET_RPC_URL,
+    rpc_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Lock bounty funds from a creator's wallet into a dedicated bounty escrow wallet.
@@ -614,26 +659,25 @@ def release_escrow(
     escrow_keypair: Keypair,
     winner_pubkey_str: Union[str, Pubkey],
     fee_lamports: int = DEFAULT_FEE_LAMPORTS,
-    rpc_url: str = DEVNET_RPC_URL,
+    rpc_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Drain an escrow wallet completely to the bounty winner's address,
-    deducting the estimated network transaction fee (default 5,000 lamports).
+    deducting the estimated network transaction fee (plus Mainnet priority fee).
     Draining to 0 lamports cleanly closes the temporary escrow account without rent errors.
     """
-    if fee_lamports < 5_000:
-        fee_lamports = 5_000
+    effective_fee = _effective_fee_lamports(fee_lamports)
 
     winner_pubkey = _parse_pubkey(winner_pubkey_str)
     escrow_lamports = get_balance_lamports(escrow_keypair.pubkey(), rpc_url=rpc_url)
 
-    if escrow_lamports <= fee_lamports:
+    if escrow_lamports <= effective_fee:
         escrow_sol = escrow_lamports / LAMPORTS_PER_SOL
         raise InsufficientFundsError(
             f"Escrow wallet balance ({escrow_sol:.6f} SOL) is too low to cover the network fee."
         )
 
-    payout_lamports = escrow_lamports - fee_lamports
+    payout_lamports = escrow_lamports - effective_fee
     return _send_lamports_v0(
         sender_keypair=escrow_keypair,
         recipient_pubkey=winner_pubkey,
@@ -646,21 +690,20 @@ def sweep_sol(
     sender_keypair: Keypair,
     recipient_pubkey_str: Union[str, Pubkey],
     fee_lamports: int = DEFAULT_FEE_LAMPORTS,
-    rpc_url: str = DEVNET_RPC_URL,
+    rpc_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Withdraw the entire SOL balance of a custodial wallet to an external address minus the network fee."""
-    if fee_lamports < 5_000:
-        fee_lamports = 5_000
+    effective_fee = _effective_fee_lamports(fee_lamports)
     recipient_pubkey = _parse_pubkey(recipient_pubkey_str)
     if str(sender_keypair.pubkey()) == str(recipient_pubkey):
         raise SolanaEngineError("Destination wallet cannot be the same as the source wallet.")
     available_lamports = get_balance_lamports(sender_keypair.pubkey(), rpc_url=rpc_url)
-    if available_lamports <= fee_lamports:
+    if available_lamports <= effective_fee:
         avail_sol = available_lamports / LAMPORTS_PER_SOL
         raise InsufficientFundsError(
-            f"Wallet balance ({avail_sol:.6f} SOL) is too low to cover the 0.000005 SOL network fee."
+            f"Wallet balance ({avail_sol:.6f} SOL) is too low to cover the {effective_fee / LAMPORTS_PER_SOL:.6f} SOL network fee."
         )
-    payout_lamports = available_lamports - fee_lamports
+    payout_lamports = available_lamports - effective_fee
     return _send_lamports_v0(
         sender_keypair=sender_keypair,
         recipient_pubkey=recipient_pubkey,
@@ -700,7 +743,7 @@ def build_unsigned_transfer(
     recipient_pubkey_str: Union[str, Pubkey],
     amount_sol: float,
     memo: str = "",
-    rpc_url: str = DEVNET_RPC_URL,
+    rpc_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Build an unsigned legacy Solana transfer transaction payload (Base64) and a Solana Pay deep link
@@ -725,14 +768,12 @@ def build_unsigned_transfer(
     except Exception as exc:
         raise _classify_rpc_error(exc) from exc
 
-    ix = transfer(
-        TransferParams(
-            from_pubkey=sender_pk,
-            to_pubkey=recipient_pk,
-            lamports=lamports,
-        )
+    ixs = _build_transfer_instructions(
+        sender_pubkey=sender_pk,
+        recipient_pubkey=recipient_pk,
+        lamports=lamports,
     )
-    msg = Message.new_with_blockhash([ix], sender_pk, recent_blockhash)
+    msg = Message.new_with_blockhash(ixs, sender_pk, recent_blockhash)
     unsigned_tx = Transaction.new_unsigned(msg)
     unsigned_tx_b64 = base64.b64encode(bytes(unsigned_tx)).decode("ascii")
 
@@ -754,13 +795,13 @@ def build_unsigned_transfer(
         "reference_pubkey": reference_pubkey,
         "unsigned_tx_b64": unsigned_tx_b64,
         "solana_pay_url": solana_pay_url,
-        "cluster": (os.getenv("SOLANA_CLUSTER", SOLANA_CLUSTER) or "devnet").strip().lower(),
+        "cluster": get_solana_cluster(),
     }
 
 
 def verify_transaction_signature(
     tx_sig_str: str,
-    rpc_url: str = DEVNET_RPC_URL,
+    rpc_url: Optional[str] = None,
     expected_sender: Optional[str] = None,
     expected_recipient: Optional[str] = None,
     expected_lamports: Optional[int] = None,
@@ -923,7 +964,8 @@ def verify_transaction_signature(
                 mint_tb = tb.get("mint")
                 owner_tb = tb.get("owner") or ""
                 acct_pk = account_keys[idx_tb] if isinstance(idx_tb, int) and idx_tb < len(account_keys) else ""
-                if mint_tb == SOLANA_USDC_MINT and (owner_tb == expected_recipient or acct_pk == expected_recipient):
+                expected_mint = get_solana_usdc_mint()
+                if mint_tb == expected_mint and (owner_tb == expected_recipient or acct_pk == expected_recipient):
                     after_amt = float(((tb.get("uiTokenAmount") or {}).get("uiAmount")) or 0.0)
                     before_amt = pre_tok.get((idx_tb, mint_tb), 0.0)
                     if (after_amt - before_amt) >= min_usdc:

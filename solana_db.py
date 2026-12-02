@@ -71,11 +71,20 @@ def _normalize_handle(handle: str) -> str:
 def _get_fernet() -> Fernet:
     """
     Build a Fernet cipher from WALLET_ENCRYPTION_KEY in .env / environment.
-    Falls back to an auto-generated persistent key inside DATA_DIR/.wallet_key
-    only if no env key was supplied, logging a warning for cloud operators.
+    On Solana Mainnet, requires WALLET_ENCRYPTION_KEY to be explicitly set
+    (unless ALLOW_EPHEMERAL_MAINNET_KEY=true) so custodial wallets are never
+    permanently locked after a cloud container redeploy.
     """
+    from config import is_mainnet as _is_mainnet
+
     raw = os.getenv("WALLET_ENCRYPTION_KEY", "").strip() or WALLET_ENCRYPTION_KEY
     if not raw:
+        allow_ephemeral = os.getenv("ALLOW_EPHEMERAL_MAINNET_KEY", "").strip().lower() in ("1", "true", "yes")
+        if _is_mainnet() and not allow_ephemeral:
+            raise RuntimeError(
+                "WALLET_ENCRYPTION_KEY is required when SOLANA_CLUSTER=mainnet-beta. "
+                "Set a permanent secret in your cloud environment variables so custodial wallets cannot be lost on redeploy."
+            )
         key_file = DATA_DIR / ".wallet_key"
         if key_file.exists():
             raw = key_file.read_text(encoding="utf-8").strip()

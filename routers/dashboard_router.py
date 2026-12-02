@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 import ai_solana
 import command_router
-from config import SOLANA_CLUSTER, SOLANA_USDC_MINT
+from config import SOLANA_CLUSTER, SOLANA_USDC_MINT, get_solana_cluster, get_solana_usdc_mint
 import paystack_engine
 import push_engine
 from session_manager import SessionLimitError, normalize_wa_pair_phone
@@ -226,7 +226,7 @@ def api_dashboard_deposit_info(request: Request):
     mid = int(merchant["id"])
     wallet_addr = (merchant.get("wallet") or "").strip()
     wallet_type = (merchant.get("wallet_type") or "non_custodial").strip()
-    cluster = (os.getenv("SOLANA_CLUSTER", SOLANA_CLUSTER) or "devnet").strip().lower()
+    cluster = get_solana_cluster()
 
     balance_sol: Optional[float] = None
     balance_usdc: float = 0.0
@@ -290,7 +290,7 @@ def api_dashboard_deposit_faucet(req: DashboardDepositFaucetRequest, request: Re
             detail="Please bind a Custodial or Non-Custodial wallet first.",
         )
 
-    cluster = (os.getenv("SOLANA_CLUSTER", SOLANA_CLUSTER) or "devnet").strip().lower()
+    cluster = get_solana_cluster()
     if cluster == "mainnet-beta":
         raise HTTPException(
             status_code=400,
@@ -610,14 +610,15 @@ def api_dashboard_deposit_prepare_transfer(req: DashboardDepositTransferRequest,
         )
 
     bot_name = (ctx["settings"].get("bot_display_name") or "Solabort").strip() or "Solabort"
-    cluster = (os.getenv("SOLANA_CLUSTER", SOLANA_CLUSTER) or "devnet").strip().lower()
+    cluster = get_solana_cluster()
+    active_usdc_mint = get_solana_usdc_mint()
     sender = (req.sender_pubkey or "").strip()
 
     if tok == "USDC":
         pay_url = solana_engine.build_solana_pay_url(
             recipient_pubkey_str=wallet_addr,
             amount_sol=amt,
-            spl_token=SOLANA_USDC_MINT,
+            spl_token=active_usdc_mint,
             label=f"{bot_name} Deposit",
             message=f"Deposit {amt:g} USDC from Main Wallet",
         )
@@ -631,7 +632,7 @@ def api_dashboard_deposit_prepare_transfer(req: DashboardDepositTransferRequest,
             "sender_pubkey": sender or None,
             "amount_sol": amt,
             "token": "USDC",
-            "usdc_mint": SOLANA_USDC_MINT,
+            "usdc_mint": active_usdc_mint,
             "cluster": cluster,
         }
 
