@@ -658,3 +658,163 @@ def test_t6_07_mainnet_safety_guards_priority_fees_and_usdc_mint(isolated_env, m
     with pytest.raises(RuntimeError, match="WALLET_ENCRYPTION_KEY is required"):
         solana_db._get_fernet()
 
+
+def test_t6_08_email_signup_and_email_login(tmp_path):
+    """T6-08: Email-only & Email+Phone registration, Email/Phone Sign In, email reset, and mobile Playwright UI flow."""
+    from playwright.sync_api import sync_playwright
+
+    db_file = str(tmp_path / "t6_email_auth.db")
+    old_db_env = os.environ.get("SOLANA_DB_PATH")
+    old_db_path = solana_db.DB_PATH
+    os.environ["SOLANA_DB_PATH"] = db_file
+    solana_db.DB_PATH = db_file
+    tok = solana_db._DB_PATH_OVERRIDE.set(db_file)
+    solana_db.init_db(db_path=db_file)
+    rate_limiter.reset()
+
+    client = TestClient(server.app)
+
+    # 1. Invalid email rejected
+    bad_em = client.post(
+        "/api/auth/register",
+        json={"name": "Bad Email", "email": "not-an-email", "phone": "", "password": "StrongPass123!", "terms_accepted": True},
+    )
+    assert bad_em.status_code == 400, bad_em.text
+
+    # 2. Email-only signup succeeds, creates EasyWallet, flags needs_phone_binding=True
+    reg_email = client.post(
+        "/api/auth/register",
+        json={"name": "Ada Web", "email": "Ada.Web@Example.com", "phone": "", "password": "StrongPass123!", "terms_accepted": True},
+    )
+    assert reg_email.status_code == 200, reg_email.text
+    em_body = reg_email.json()
+    assert em_body["merchant"]["email"] == "ada.web@example.com"
+    assert em_body["merchant"]["needs_phone_binding"] is True
+    assert str(em_body["merchant"]["phone"]).startswith("email:")
+    assert solana_engine.is_valid_pubkey(em_body["merchant"]["wallet"])
+
+    # Duplicate email rejected
+    dup_em = client.post(
+        "/api/auth/register",
+        json={"name": "Ada Dup", "email": "ada.web@example.com", "phone": "", "password": "StrongPass123!", "terms_accepted": True},
+    )
+    assert dup_em.status_code == 400, dup_em.text
+
+    # Login with email works (case-insensitive)
+    log_em = client.post(
+        "/api/auth/login",
+        json={"identifier": "ADA.WEB@example.com", "password": "StrongPass123!"},
+    )
+    assert log_em.status_code == 200, log_em.text
+    assert log_em.json()["merchant"]["email"] == "ada.web@example.com"
+
+    # 3. Email + Phone signup works and allows signing in with EITHER email OR phone
+    reg_both = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Chinedu Hybrid",
+            "email": "chinedu@example.com",
+            "phone": "+2348091234567",
+            "password": "StrongPass123!",
+            "terms_accepted": True,
+        },
+    )
+    assert reg_both.status_code == 200, reg_both.text
+    assert reg_both.json()["merchant"]["needs_phone_binding"] is False
+
+    log_by_email = client.post(
+        "/api/auth/login",
+        json={"identifier": "chinedu@example.com", "password": "StrongPass123!"},
+    )
+    assert log_by_email.status_code == 200, log_by_email.text
+    log_by_phone = client.post(
+        "/api/auth/login",
+        json={"identifier": "+2348091234567", "password": "StrongPass123!"},
+    )
+    assert log_by_phone.status_code == 200, log_by_phone.text
+
+    # 4. Forgot-password accepts email
+    fp = client.post("/api/auth/forgot-password", json={"identifier": "ada.web@example.com"})
+    assert fp.status_code == 200, fp.text
+
+    # 5. Live Playwright Mobile (390x844) end-to-end Create Account + Sign In via Email
+    port = _find_free_port()
+    cfg = uvicorn.Config(server.app, host="127.0.0.1", port=port, log_level="warning")
+    uv_srv = uvicorn.Server(cfg)
+    th = threading.Thread(target=uv_srv.run, daemon=True)
+    th.start()
+    base_url = f"http://127.0.0.1:{port}"
+    for _ in range(50):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                break
+        except OSError:
+            time.sleep(0.1)
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            try:
+                ctx = browser.new_context(viewport={"width": 390, "height": 844})
+                page = ctx.new_page()
+                page_errors = []
+                page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+                page.goto(f"{base_url}/dashboard", wait_until="domcontentloaded")
+                page.wait_for_selector("#auth-modal", state="visible", timeout=10000)
+
+                # Switch to Create Account and sign up with Email only (blank phone)
+                page.click("#tab-reg")
+                page.wait_for_selector("#reg-email", state="visible", timeout=5000)
+                assert page.locator("#reg-email").get_attribute("type") == "email"
+                assert page.locator("#reg-email").get_attribute("inputmode") == "email"
+
+                page.fill("#reg-name", "Mobile Email User")
+                page.fill("#reg-email", "mobile.user@example.com")
+                page.fill("#reg-password", "EmailPass123!")
+                page.fill("#reg-password-confirm", "EmailPass123!")
+                page.check("#reg-terms")
+                page.click("#btn-register")
+
+                page.wait_for_selector("#view-dashboard", state="visible", timeout=10000)
+                assert "mobile.user@example.com" in page.locator("#kpi-email").inner_text().lower()
+
+                # Sign out, switch to Email login mode, verify mobile keyboard attrs & zero overflow, and sign back in
+                page.evaluate("() => logoutMerchant()")
+                page.wait_for_selector("#form-login", state="visible", timeout=10000)
+                page.click("#btn-login-mode-email")
+                page.wait_for_selector("#login-email", state="visible", timeout=5000)
+                assert page.locator("#login-phone-wrap").is_hidden()
+                assert page.locator("#login-email").get_attribute("type") == "email"
+                assert page.locator("#login-email").get_attribute("inputmode") == "email"
+                ov = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
+                assert ov <= 1, f"Mobile Email Sign In modal horizontal overflow: {ov}px"
+
+                # Verify toggle back to Phone works cleanly, then back to Email to submit
+                page.click("#btn-login-mode-phone")
+                page.wait_for_selector("#login-phone-wrap", state="visible", timeout=5000)
+                assert page.locator("#login-email-wrap").is_hidden()
+
+                page.click("#btn-login-mode-email")
+                page.fill("#login-email", "mobile.user@example.com")
+                page.fill("#login-password", "EmailPass123!")
+                page.click("#btn-login")
+
+                page.wait_for_selector("#view-dashboard", state="visible", timeout=10000)
+                assert "mobile.user@example.com" in page.locator("#kpi-email").inner_text().lower()
+                assert page_errors == [], f"Uncaught page errors: {page_errors}"
+                ctx.close()
+            finally:
+                browser.close()
+    finally:
+        uv_srv.should_exit = True
+        th.join(timeout=5.0)
+        rate_limiter.reset()
+        solana_db._DB_PATH_OVERRIDE.reset(tok)
+        solana_db.DB_PATH = old_db_path
+        if old_db_env is None:
+            os.environ.pop("SOLANA_DB_PATH", None)
+        else:
+            os.environ["SOLANA_DB_PATH"] = old_db_env
+
+

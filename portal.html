@@ -24,7 +24,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/tailwind.min.css?v=4.7">
     <link rel="stylesheet" href="/static/portal.css?v=4.8">
-    <script src="/static/portal.js?v=5.1" defer></script>
+    <script src="/static/portal.js?v=5.2" defer></script>
 </head>
 <body class="min-h-screen antialiased">
 
@@ -507,7 +507,7 @@
                 </button>
             </div>
 
-            <!-- Sign-Up Form (Phone Number & Password Only) -->
+            <!-- Sign-Up Form (Email & Phone Number + Password) -->
             <div id="form-register" class="space-y-3">
                 <h2 class="text-base font-semibold tracking-tight hp-text">Create your Solabort account</h2>
 
@@ -517,9 +517,15 @@
                         class="hp-input h-9 w-full px-3 text-sm">
                 </div>
 
+                <div>
+                    <label for="reg-email" class="mb-1 block text-xs font-medium hp-text-secondary">Email Address</label>
+                    <input id="reg-email" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com"
+                        class="hp-input h-9 w-full px-3 text-sm">
+                </div>
+
                 <div class="space-y-2">
-                    <div class="flex items-center justify-between">
-                        <label for="reg-phone" class="block text-xs font-medium hp-text-secondary">Phone Number</label>
+                    <div class="flex items-center justify-between gap-2">
+                        <label for="reg-phone" class="block text-xs font-medium hp-text-secondary">Phone Number <span class="text-[11px] hp-text-muted">(optional for web)</span></label>
                         <span id="reg-phone-verified-badge" class="hidden mono hp-badge hp-badge-accent text-[10px]">
                             Verified
                         </span>
@@ -603,11 +609,21 @@
                 </p>
             </div>
 
-            <!-- Sign-In Form (Phone Number & Password Only) -->
+            <!-- Sign-In Form (Phone Number or Email + Password) -->
             <div id="form-login" class="hidden space-y-4">
-                <h2 class="text-base font-semibold tracking-tight hp-text">Sign in to Solabort</h2>
+                <div class="flex items-center justify-between gap-2">
+                    <h2 class="text-base font-semibold tracking-tight hp-text">Sign in to Solabort</h2>
+                    <div class="hp-seg-group" role="tablist" aria-label="Sign in method">
+                        <button type="button" id="btn-login-mode-phone" role="tab" aria-selected="true"
+                            onclick="switchLoginInputMode('phone')"
+                            class="hp-seg-btn hp-seg-btn-active">Phone</button>
+                        <button type="button" id="btn-login-mode-email" role="tab" aria-selected="false"
+                            onclick="switchLoginInputMode('email')"
+                            class="hp-seg-btn">Email</button>
+                    </div>
+                </div>
 
-                <div>
+                <div id="login-phone-wrap">
                     <label for="login-identifier" class="mb-1 block text-xs font-medium hp-text-secondary">Phone Number</label>
                     <div class="hp-reg-phone-row">
                         <select id="login-country-code" aria-label="Login Country Calling Code"
@@ -624,6 +640,13 @@
                             onkeydown="if(event.key==='Enter'){document.getElementById('login-password')?.focus();}"
                             class="hp-input mono h-10 min-w-0 flex-1 px-3 text-sm">
                     </div>
+                </div>
+
+                <div id="login-email-wrap" class="hidden">
+                    <label for="login-email" class="mb-1 block text-xs font-medium hp-text-secondary">Email Address</label>
+                    <input id="login-email" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com"
+                        onkeydown="if(event.key==='Enter'){document.getElementById('login-password')?.focus();}"
+                        class="hp-input h-10 w-full px-3 text-sm">
                 </div>
 
                 <div>
@@ -658,14 +681,14 @@
             <div id="form-reset" class="hidden space-y-4">
                 <div>
                     <h2 class="text-base font-semibold tracking-tight hp-text">Reset password</h2>
-                    <p class="mt-0.5 text-xs hp-text-muted">Receive a 6-digit recovery code for your phone number.</p>
+                    <p class="mt-0.5 text-xs hp-text-muted">Receive a 6-digit recovery code for your email or phone number.</p>
                 </div>
 
                 <div>
-                    <label for="reset-identifier" class="mb-1 block text-xs font-medium hp-text-secondary">Phone Number</label>
+                    <label for="reset-identifier" class="mb-1 block text-xs font-medium hp-text-secondary">Email or Phone Number</label>
                     <div class="flex gap-2">
-                        <input id="reset-identifier" type="tel" autocomplete="tel" placeholder="+2348142397718 or 08142397718"
-                            class="hp-input mono h-10 min-w-0 flex-1 px-3 text-sm">
+                        <input id="reset-identifier" type="text" autocomplete="username" placeholder="you@example.com or +2348142397718"
+                            class="hp-input h-10 min-w-0 flex-1 px-3 text-sm">
                         <button type="button" id="btn-send-reset-code" onclick="requestPasswordResetCode()"
                             class="btn-snap hp-btn-secondary h-10 shrink-0 px-3 text-xs">
                             Send Code

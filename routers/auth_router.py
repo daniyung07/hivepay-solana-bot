@@ -45,7 +45,7 @@ router = APIRouter()
 class RegisterMerchantRequest(BaseModel):
     name: str
     email: Optional[str] = ""
-    phone: str
+    phone: Optional[str] = ""
     password: str
     wallet: Optional[str] = ""
     wallet_type: Optional[str] = "custodial"
@@ -361,14 +361,19 @@ def api_register_merchant(req: RegisterMerchantRequest, request: Request):
         clean_req_wallet = (req.wallet or "").strip()
         if req_wtype == "non_custodial" and clean_req_wallet and not solana_engine.is_valid_pubkey(clean_req_wallet):
             raise HTTPException(status_code=400, detail="Invalid Solana public wallet address.")
-        phone_verified = solana_db.consume_phone_verification_token(
-            req.phone,
-            req.phone_verification_token or "",
+        clean_phone = (req.phone or "").strip()
+        phone_verified = (
+            solana_db.consume_phone_verification_token(
+                clean_phone,
+                req.phone_verification_token or "",
+            )
+            if clean_phone
+            else False
         )
         acct = solana_db.register_merchant(
             name=req.name,
             email=(req.email or "").strip(),
-            phone=req.phone,
+            phone=clean_phone,
             password=req.password,
             wallet=clean_req_wallet,
             wallet_type=req_wtype,
@@ -468,7 +473,7 @@ def api_forgot_password(req: ForgotPasswordRequest, request: Request):
     )
     clean_ident = (req.identifier or "").strip()
     if not clean_ident:
-        raise HTTPException(status_code=400, detail="Enter your registered phone number.")
+        raise HTTPException(status_code=400, detail="Enter your registered email or phone number.")
     try:
         res = solana_db.create_password_reset_code(clean_ident)
         logger.warning(

@@ -1188,7 +1188,7 @@ def api_dashboard_wa_start(request: Request, req: Optional[StartWhatsAppRequest]
             status_code=400,
             detail="Please select Custodial or bind an External Solana wallet before launching WhatsApp.",
         )
-    if str(merchant.get("phone") or "").startswith(("google:", "wallet:")):
+    if str(merchant.get("phone") or "").startswith(("google:", "wallet:", "email:")):
         raise HTTPException(
             status_code=400,
             detail="Bind your WhatsApp phone number in Account Settings before starting WhatsApp.",

@@ -74,7 +74,7 @@ def _resolve_merchant_subscription(
     if not merchant:
         return None
     phone = (merchant.get("phone") or "").strip()
-    if phone and not phone.startswith(("google:", "wallet:")):
+    if phone and not phone.startswith(("google:", "wallet:", "email:")):
         sub = solana_db.get_subscription(phone)
         if sub and sub.get("is_valid"):
             return sub

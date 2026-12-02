@@ -3448,7 +3448,7 @@ def _row_to_merchant_dict(row: sqlite3.Row) -> Dict[str, Any]:
         "google_linked": bool(row["google_sub"]) if "google_sub" in keys else False,
         "wallet_login_pubkey": (row["wallet_login_pubkey"] or "") if "wallet_login_pubkey" in keys else "",
         "has_password": bool(row["password_set"]) if "password_set" in keys else True,
-        "needs_phone_binding": raw_phone.startswith(("google:", "wallet:")),
+        "needs_phone_binding": raw_phone.startswith(("google:", "wallet:", "email:")),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -3642,24 +3642,32 @@ def register_merchant(
 
     if not name:
         raise SolanaDBError("Full name is required.")
-    phone_digits_raw = re.sub(r"[^0-9]", "", phone)
-    if not phone or len(phone_digits_raw) < 8:
-        raise SolanaDBError("A valid phone number with country code is required.")
     if not password or len(password) < 6:
         raise SolanaDBError("Password must be at least 6 characters long.")
 
-    norm_phone = _canonicalize_phone_for_storage(phone)
-    phone_digits = re.sub(r"[^0-9]", "", norm_phone)
-    if not email:
-        email = f"{phone_digits}@phone.solabort.app"
-    elif "@" not in email:
+    if email and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
         raise SolanaDBError("A valid email address is required.")
+
+    phone_digits_raw = re.sub(r"[^0-9]", "", phone)
+    if phone and len(phone_digits_raw) < 8:
+        raise SolanaDBError("A valid phone number with country code is required.")
+    if not email and len(phone_digits_raw) < 8:
+        raise SolanaDBError("Enter an email address or a valid phone number with country code.")
+
+    has_real_phone = len(phone_digits_raw) >= 8
+    if has_real_phone:
+        norm_phone = _canonicalize_phone_for_storage(phone)
+        phone_digits = re.sub(r"[^0-9]", "", norm_phone)
+        if not email:
+            email = f"{phone_digits}@phone.solabort.app"
+    else:
+        norm_phone = f"email:{secrets.token_hex(8)}"
 
     now_iso = _utc_now_iso()
     pw_hash, salt = _hash_password(password)
     terms_int = 1 if terms_accepted else 0
     terms_at = now_iso if terms_accepted else None
-    phone_ver_int = 1 if phone_verified else 0
+    phone_ver_int = 1 if (phone_verified and has_real_phone) else 0
 
     with _DB_LOCK:
         conn = None
@@ -3668,10 +3676,12 @@ def register_merchant(
             conn.execute("BEGIN IMMEDIATE;")
 
             # Check if email or phone already registered (including +/-/0-local canonicalization)
-            digit_candidates = _phone_lookup_digits_candidates(norm_phone)
-            for c in _phone_lookup_digits_candidates(phone):
-                if c not in digit_candidates:
-                    digit_candidates.append(c)
+            digit_candidates: List[str] = []
+            if has_real_phone:
+                digit_candidates = _phone_lookup_digits_candidates(norm_phone)
+                for c in _phone_lookup_digits_candidates(phone):
+                    if c not in digit_candidates:
+                        digit_candidates.append(c)
 
             existing = conn.execute(
                 "SELECT id, email, phone FROM merchant_accounts WHERE email = ? OR phone = ?;",
@@ -3829,7 +3839,7 @@ def upsert_google_merchant(
                         updates.append("terms_accepted = 0")
                         updates.append("terms_accepted_at = NULL")
                     old_phone = (row["phone"] or "").strip()
-                    if old_phone and not old_phone.startswith("google:"):
+                    if old_phone and not old_phone.startswith(("google:", "wallet:", "email:")):
                         conn.execute("DELETE FROM phone_verification_codes WHERE phone = ?;", (old_phone,))
                     conn.execute("DELETE FROM merchant_sessions WHERE merchant_id = ?;", (mid,))
                     conn.execute("DELETE FROM password_reset_codes WHERE merchant_id = ?;", (mid,))
@@ -4046,12 +4056,12 @@ def authenticate_merchant(
 ) -> Dict[str, Any]:
     ident = (identifier or "").strip().lower()
     if not ident:
-        raise SolanaDBError("Phone number is required.")
+        raise SolanaDBError("Email or phone number is required.")
     if not password:
         raise SolanaDBError("Password is required.")
 
     norm_phone = _canonicalize_phone_for_storage(ident) if not ("@" in ident) else ident
-    digit_candidates = _phone_lookup_digits_candidates(ident)
+    digit_candidates = _phone_lookup_digits_candidates(ident) if not ("@" in ident) else []
 
     conn = None
     try:
@@ -4080,7 +4090,7 @@ def authenticate_merchant(
             ).fetchone()
 
         if not row:
-            raise SolanaDBError("No account found with that phone number.")
+            raise SolanaDBError("No account found with that email or phone number.")
 
         if "password_set" in row.keys() and not bool(row["password_set"]):
             raise SolanaDBError("Incorrect password. Please try again.")

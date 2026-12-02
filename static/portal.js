@@ -543,7 +543,7 @@ function openAuthModal(defaultTab = 'reg', opts = {}) {
     switchAuthTab(targetTab);
 
     const focusId = targetTab === 'login'
-        ? 'login-identifier'
+        ? (loginInputMode === 'email' ? 'login-email' : 'login-identifier')
         : (targetTab === 'reset' ? 'reset-identifier' : 'reg-name');
     setTimeout(() => {
         const focusEl = document.getElementById(focusId) || document.getElementById('btn-close-auth-modal');
@@ -846,6 +846,11 @@ function formatDisplayEmail(email, fallback = '') {
     return clean;
 }
 
+function isPlaceholderPhone(phone) {
+    const clean = String(phone || '').trim();
+    return clean.startsWith('google:') || clean.startsWith('wallet:') || clean.startsWith('email:');
+}
+
 function composePhoneWithCountryCode(rawValue, countryCodeValue = '+234') {
     const trimmed = String(rawValue || '').trim();
     if (!trimmed) return '';
@@ -889,10 +894,39 @@ function getComposedRegPhone() {
     return composePhoneWithCountryCode(raw, cc);
 }
 
+let loginInputMode = 'phone';
+
+function switchLoginInputMode(mode) {
+    loginInputMode = mode === 'email' ? 'email' : 'phone';
+    const phoneWrap = document.getElementById('login-phone-wrap');
+    const emailWrap = document.getElementById('login-email-wrap');
+    const btnPhone = document.getElementById('btn-login-mode-phone');
+    const btnEmail = document.getElementById('btn-login-mode-email');
+    const isEmail = loginInputMode === 'email';
+    if (phoneWrap) phoneWrap.classList.toggle('hidden', isEmail);
+    if (emailWrap) emailWrap.classList.toggle('hidden', !isEmail);
+    if (btnPhone) {
+        btnPhone.classList.toggle('hp-seg-btn-active', !isEmail);
+        btnPhone.setAttribute('aria-selected', isEmail ? 'false' : 'true');
+    }
+    if (btnEmail) {
+        btnEmail.classList.toggle('hp-seg-btn-active', isEmail);
+        btnEmail.setAttribute('aria-selected', isEmail ? 'true' : 'false');
+    }
+    const err = document.getElementById('err-login');
+    if (err) err.classList.add('hidden');
+    const focusEl = document.getElementById(isEmail ? 'login-email' : 'login-identifier');
+    if (focusEl) setTimeout(() => focusEl.focus(), 20);
+}
+
 function getComposedLoginIdentifier() {
+    if (loginInputMode === 'email') {
+        const em = (document.getElementById('login-email') ? document.getElementById('login-email').value : '').trim().toLowerCase();
+        return em;
+    }
     const raw = (document.getElementById('login-identifier') ? document.getElementById('login-identifier').value : '').trim();
     if (!raw) return '';
-    if (raw.includes('@')) return raw;
+    if (raw.includes('@')) return raw.toLowerCase();
     const cc = document.getElementById('login-country-code') ? document.getElementById('login-country-code').value : '+234';
     return composePhoneWithCountryCode(raw, cc) || raw;
 }
@@ -1008,7 +1042,7 @@ async function requestPasswordResetCode() {
         const hint = document.getElementById('reset-otp-hint');
         if (!identifier) {
             if (err) {
-                err.innerText = 'Enter your registered phone number.';
+                err.innerText = 'Enter your registered email or phone number.';
                 err.classList.remove('hidden');
             }
             return;
@@ -1026,7 +1060,7 @@ async function requestPasswordResetCode() {
             if (hint) {
                 hint.innerText = data.local_preview_code
                     ? `Recovery code generated (local dev preview): ${data.local_preview_code}`
-                    : 'Recovery code generated! Check your WhatsApp messages and enter the 6-digit code.';
+                    : 'Recovery code generated! Check your email or WhatsApp messages and enter the 6-digit code.';
             }
         } catch (e) {
             if (err) {
@@ -1047,7 +1081,7 @@ async function confirmPasswordReset() {
         const err = document.getElementById('err-reset');
         if (!identifier || !code || !newPw) {
             if (err) {
-                err.innerText = 'Enter your phone number, 6-digit code, and new password.';
+                err.innerText = 'Enter your email or phone number, 6-digit code, and new password.';
                 err.classList.remove('hidden');
             }
             return;
@@ -1071,8 +1105,16 @@ async function confirmPasswordReset() {
             document.getElementById('reset-code').value = '';
             document.getElementById('reset-new-password').value = '';
             document.getElementById('reset-confirm-password').value = '';
-            document.getElementById('login-identifier').value = identifier;
             switchAuthTab('login');
+            if (identifier.includes('@')) {
+                switchLoginInputMode('email');
+                const loginEmailEl = document.getElementById('login-email');
+                if (loginEmailEl) loginEmailEl.value = identifier.toLowerCase();
+            } else {
+                switchLoginInputMode('phone');
+                const loginPhoneEl = document.getElementById('login-identifier');
+                if (loginPhoneEl) loginPhoneEl.value = identifier;
+            }
             setAuthStatusBanner('Password updated cleanly! Sign in with your new password.');
         } catch (e) {
             if (err) {
@@ -3535,7 +3577,7 @@ function getComposedWaPairPhone() {
     const cc = ccEl ? ccEl.value : '+234';
     const typed = pairInput ? pairInput.value.trim() : '';
     const rawMerchantPhone = (currentDash && currentDash.merchant && currentDash.merchant.phone) || '';
-    const safeMerchantPhone = (rawMerchantPhone.startsWith('google:') || rawMerchantPhone.startsWith('wallet:')) ? '' : rawMerchantPhone;
+    const safeMerchantPhone = isPlaceholderPhone(rawMerchantPhone) ? '' : rawMerchantPhone;
     const raw = typed || safeMerchantPhone;
     if (!raw) return '';
     const composed = composePhoneWithCountryCode(raw, cc);
@@ -3547,7 +3589,7 @@ function prefillWaPairPhoneInput(rawPhone) {
     const ccEl = document.getElementById('wa-pair-country-code');
     if (!pairInput || pairInput.value.trim()) return;
     const clean = String(rawPhone || '').trim();
-    if (!clean || clean.startsWith('google:') || clean.startsWith('wallet:')) return;
+    if (!clean || isPlaceholderPhone(clean)) return;
     const digits = clean.replace(/\D/g, '');
     if (!digits) return;
     if (ccEl) {
@@ -3644,7 +3686,7 @@ function updateWaUi(wa, merchant) {
     document.getElementById('wa-bound-name').innerText = merchant.name || '---';
     document.getElementById('wa-bound-email').innerText = formatDisplayEmail(merchant.email, '---');
     const rawAcctPhone = String(merchant.phone || '');
-    const acctPhoneLabel = (rawAcctPhone.startsWith('google:') || rawAcctPhone.startsWith('wallet:'))
+    const acctPhoneLabel = isPlaceholderPhone(rawAcctPhone)
         ? 'Not bound yet'
         : (rawAcctPhone || '---');
     document.getElementById('wa-bound-phone').innerText = acctPhoneLabel;
@@ -4034,21 +4076,27 @@ async function handleRegister() {
     const btn = document.getElementById('btn-register');
     return withButtonBusy(btn, async () => {
         const name = (document.getElementById('reg-name') ? document.getElementById('reg-name').value : '').trim();
-        const email = '';
-        const phone = getComposedRegPhone();
+        const email = (document.getElementById('reg-email') ? document.getElementById('reg-email').value : '').trim().toLowerCase();
+        const rawPhone = (document.getElementById('reg-phone') ? document.getElementById('reg-phone').value : '').trim();
+        const phone = rawPhone ? getComposedRegPhone() : '';
         const password = document.getElementById('reg-password') ? document.getElementById('reg-password').value : '';
         const confirmPassword = document.getElementById('reg-password-confirm') ? document.getElementById('reg-password-confirm').value : password;
         const terms = document.getElementById('reg-terms') ? document.getElementById('reg-terms').checked : false;
         const err = document.getElementById('err-register');
 
         setAuthStatusBanner('');
-        if (!name || !phone || !password) {
-            err.innerText = 'Full Name, Phone Number, and Password are required.';
+        if (!name || !password || (!email && !rawPhone)) {
+            err.innerText = 'Full Name, Email or Phone Number, and Password are required.';
             err.classList.remove('hidden');
             return;
         }
-        if (phone.replace(/\D/g, '').length < 10) {
-            err.innerText = 'Enter a valid phone number (e.g. 8142397718).';
+        if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+            err.innerText = 'Enter a valid email address (e.g. you@example.com).';
+            err.classList.remove('hidden');
+            return;
+        }
+        if (rawPhone && (!phone || phone.replace(/\D/g, '').length < 10)) {
+            err.innerText = 'Enter a valid phone number (e.g. 8142397718) or leave Phone blank to sign up with email.';
             err.classList.remove('hidden');
             return;
         }
@@ -4065,7 +4113,7 @@ async function handleRegister() {
         err.classList.add('hidden');
 
         try {
-            const otpTok = (verifiedPhoneToken && verifiedPhoneKey === phone) ? verifiedPhoneToken : '';
+            const otpTok = (phone && verifiedPhoneToken && verifiedPhoneKey === phone) ? verifiedPhoneToken : '';
             const res = await fetch('/api/auth/register', {
                 method: 'POST',
                 credentials: 'same-origin',
@@ -4109,7 +4157,14 @@ async function handleLogin() {
         const err = document.getElementById('err-login');
         setAuthStatusBanner('');
         if (!identifier || !password) {
-            err.innerText = 'Enter your phone number and password.';
+            err.innerText = loginInputMode === 'email'
+                ? 'Enter your email address and password.'
+                : 'Enter your phone number and password.';
+            err.classList.remove('hidden');
+            return;
+        }
+        if (loginInputMode === 'email' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(identifier)) {
+            err.innerText = 'Enter a valid email address (e.g. you@example.com).';
             err.classList.remove('hidden');
             return;
         }
@@ -5004,8 +5059,7 @@ function populateAccountProfileForm(m, forceReset = false) {
     const keepActiveEdits = !forceReset && activePage === 'account';
     const needsPhone = Boolean(
         m.needs_phone_binding
-        || String(m.phone || '').startsWith('google:')
-        || String(m.phone || '').startsWith('wallet:')
+        || isPlaceholderPhone(m.phone)
     );
     if (!keepActiveEdits || !nameEl.value) {
         if (nameEl) nameEl.value = m.name || '';
