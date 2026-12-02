@@ -818,3 +818,111 @@ def test_t6_08_email_signup_and_email_login(tmp_path):
             os.environ["SOLANA_DB_PATH"] = old_db_env
 
 
+def test_t6_09_wa_pair_phone_not_overwritten_during_poll(tmp_path):
+    """T6-09: Clearing #wa-pair-phone on mobile and typing a new digit must NEVER be overwritten by 700ms WA status polls."""
+    from playwright.sync_api import sync_playwright
+    from routers.deps import SESSION_COOKIE_NAME
+
+    db_file = str(tmp_path / "t6_wa_phone_edit.db")
+    old_db_env = os.environ.get("SOLANA_DB_PATH")
+    old_db_path = solana_db.DB_PATH
+    os.environ["SOLANA_DB_PATH"] = db_file
+    solana_db.DB_PATH = db_file
+    tok = solana_db._DB_PATH_OVERRIDE.set(db_file)
+    solana_db.init_db(db_path=db_file)
+    rate_limiter.reset()
+
+    api_c = TestClient(server.app)
+    reg_data, sess_tok, _ = _register_and_auth(api_c, name="Phone Switcher", phone="+2349134105732")
+    trial_tok = solana_db.create_license_token(
+        token_code=f"SOLA-T609-{uuid.uuid4().hex[:6].upper()}",
+        plan_days=1,
+        payment_verified=True,
+        db_path=db_file,
+    )
+    solana_db.redeem_license_token(
+        token_code=trial_tok["token_code"],
+        phone_handle=reg_data["merchant"]["phone"],
+        pasted_wallet_pubkey=reg_data["merchant"]["wallet"],
+        merchant_email=reg_data["merchant"]["email"],
+        wallet_type="custodial",
+        db_path=db_file,
+    )
+
+    port = _find_free_port()
+    cfg = uvicorn.Config(server.app, host="127.0.0.1", port=port, log_level="warning")
+    uv_srv = uvicorn.Server(cfg)
+    th = threading.Thread(target=uv_srv.run, daemon=True)
+    th.start()
+    base_url = f"http://127.0.0.1:{port}"
+    for _ in range(50):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                break
+        except OSError:
+            time.sleep(0.1)
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            try:
+                ctx = browser.new_context(viewport={"width": 390, "height": 844})
+                ctx.add_cookies(
+                    [
+                        {
+                            "name": SESSION_COOKIE_NAME,
+                            "value": sess_tok,
+                            "url": base_url,
+                            "httpOnly": True,
+                            "sameSite": "Lax",
+                        }
+                    ]
+                )
+                page = ctx.new_page()
+                page.goto(f"{base_url}/dashboard/whatsapp", wait_until="domcontentloaded")
+                page.wait_for_selector("#wa-pair-phone", state="visible", timeout=10000)
+
+                # 1. Initial one-time prefill populated the account phone and disabled browser tel autofill
+                assert page.locator("#wa-pair-phone").get_attribute("autocomplete") == "off"
+                assert page.locator("#wa-pair-phone").input_value() == "9134105732"
+
+                # 2. User clears the input to enter a different WhatsApp SIM
+                page.fill("#wa-pair-phone", "")
+                assert page.locator("#wa-pair-phone").input_value() == ""
+
+                # 3. Simulate repeated 700ms NEEDS_QR polls calling updateWaUi()
+                page.evaluate("""() => {
+                    for (let i = 0; i < 3; i++) {
+                        updateWaUi({ status: 'NEEDS_QR', pairing_code: '7WHQ47VY', message: 'Enter code' }, currentDash.merchant);
+                    }
+                }""")
+                assert page.locator("#wa-pair-phone").input_value() == "", "Poll overwrote cleared #wa-pair-phone!"
+                assert page.evaluate("() => getComposedWaPairPhone()") == "", "Cleared input silently fell back to old phone!"
+
+                # 4. User types '9' and poll fires again -> must stay '9' (NEVER '91341057329')
+                page.locator("#wa-pair-phone").press_sequentially("9")
+                page.evaluate("""() => {
+                    updateWaUi({ status: 'NEEDS_QR', pairing_code: '7WHQ47VY', message: 'Enter code' }, currentDash.merchant);
+                }""")
+                assert page.locator("#wa-pair-phone").input_value() == "9"
+
+                # 5. Finish typing new number -> getComposedWaPairPhone returns ONLY the new number
+                page.locator("#wa-pair-phone").press_sequentially("012345678")
+                assert page.locator("#wa-pair-phone").input_value() == "9012345678"
+                assert page.evaluate("() => getComposedWaPairPhone()") == "2349012345678"
+                ctx.close()
+            finally:
+                browser.close()
+    finally:
+        uv_srv.should_exit = True
+        th.join(timeout=5.0)
+        rate_limiter.reset()
+        solana_db._DB_PATH_OVERRIDE.reset(tok)
+        solana_db.DB_PATH = old_db_path
+        if old_db_env is None:
+            os.environ.pop("SOLANA_DB_PATH", None)
+        else:
+            os.environ["SOLANA_DB_PATH"] = old_db_env
+
+
+

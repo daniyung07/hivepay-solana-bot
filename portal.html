@@ -24,7 +24,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/tailwind.min.css?v=4.7">
     <link rel="stylesheet" href="/static/portal.css?v=4.8">
-    <script src="/static/portal.js?v=5.2" defer></script>
+    <script src="/static/portal.js?v=5.3" defer></script>
 </head>
 <body class="min-h-screen antialiased">
 
@@ -1222,7 +1222,7 @@
                             <div class="space-y-1.5">
                                 <label for="wa-pair-phone" class="block font-medium hp-text-secondary">WhatsApp Number to Link</label>
                                 <div class="flex flex-wrap items-center gap-2">
-                                    <select id="wa-pair-country-code" aria-label="WhatsApp Country Calling Code"
+                                    <select id="wa-pair-country-code" onchange="onWaPairPhoneInput()" aria-label="WhatsApp Country Calling Code"
                                         class="hp-input mono h-10 px-2 text-xs">
                                         <option value="+234" selected>+234 NG</option>
                                         <option value="+233">+233 GH</option>
@@ -1232,7 +1232,7 @@
                                         <option value="+1">+1 US</option>
                                         <option value="+971">+971 AE</option>
                                     </select>
-                                    <input id="wa-pair-phone" type="tel" autocomplete="tel" placeholder="8142397718"
+                                    <input id="wa-pair-phone" type="tel" inputmode="tel" autocomplete="off" oninput="onWaPairPhoneInput()" placeholder="8142397718"
                                         onkeydown="if(event.key==='Enter'){requestWhatsAppPairCode();}"
                                         class="hp-input mono h-10 min-w-0 flex-1 px-3 text-xs">
                                     <button type="button" id="btn-wa-pair-code" onclick="requestWhatsAppPairCode()"

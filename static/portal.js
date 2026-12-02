@@ -1138,6 +1138,10 @@ function authHeaders(extra = {}) {
 function handleSessionExpired(message = 'Your session expired. Please sign in again.') {
     authToken = '';
     currentDash = null;
+    waPairPhoneUserTouched = false;
+    waPairPhonePrefilledForMerchantId = null;
+    const waPairEl = document.getElementById('wa-pair-phone');
+    if (waPairEl) waPairEl.value = '';
     localStorage.removeItem('hivepay_session_token');
     showLoggedOut(message, true);
     switchAuthTab('login');
@@ -3571,11 +3575,28 @@ function initWaPairingTabAutoDetect() {
     }
 }
 
+let waPairPhoneUserTouched = false;
+let waPairPhonePrefilledForMerchantId = null;
+
+function onWaPairPhoneInput() {
+    waPairPhoneUserTouched = true;
+    const pairErrEl = document.getElementById('wa-pair-error');
+    if (pairErrEl) {
+        pairErrEl.innerText = '';
+        pairErrEl.classList.add('hidden');
+    }
+}
+
 function getComposedWaPairPhone() {
     const ccEl = document.getElementById('wa-pair-country-code');
     const pairInput = document.getElementById('wa-pair-phone');
     const cc = ccEl ? ccEl.value : '+234';
     const typed = pairInput ? pairInput.value.trim() : '';
+    if (waPairPhoneUserTouched) {
+        if (!typed) return '';
+        const composed = composePhoneWithCountryCode(typed, cc);
+        return composed ? composed.replace(/\D/g, '') : '';
+    }
     const rawMerchantPhone = (currentDash && currentDash.merchant && currentDash.merchant.phone) || '';
     const safeMerchantPhone = isPlaceholderPhone(rawMerchantPhone) ? '' : rawMerchantPhone;
     const raw = typed || safeMerchantPhone;
@@ -3584,14 +3605,23 @@ function getComposedWaPairPhone() {
     return composed ? composed.replace(/\D/g, '') : '';
 }
 
-function prefillWaPairPhoneInput(rawPhone) {
+function prefillWaPairPhoneInput(rawPhone, merchantId = null) {
     const pairInput = document.getElementById('wa-pair-phone');
     const ccEl = document.getElementById('wa-pair-country-code');
-    if (!pairInput || pairInput.value.trim()) return;
+    if (!pairInput) return;
+    const mid = merchantId != null
+        ? String(merchantId)
+        : String((currentDash && currentDash.merchant && currentDash.merchant.id) || '');
+    // Only prefill once per logged-in merchant, and never overwrite while focused or after user edits/clears it.
+    if (waPairPhoneUserTouched) return;
+    if (document.activeElement === pairInput || (ccEl && document.activeElement === ccEl)) return;
+    if (pairInput.value.trim()) return;
+    if (mid && waPairPhonePrefilledForMerchantId === mid) return;
     const clean = String(rawPhone || '').trim();
     if (!clean || isPlaceholderPhone(clean)) return;
     const digits = clean.replace(/\D/g, '');
     if (!digits) return;
+    if (mid) waPairPhonePrefilledForMerchantId = mid;
     if (ccEl) {
         const opts = Array.from(ccEl.options || []).map(o => o.value.replace(/\D/g, '')).sort((a, b) => b.length - a.length);
         const matched = opts.find(code => code && digits.startsWith(code) && digits.length >= code.length + 7);
@@ -3697,7 +3727,7 @@ function updateWaUi(wa, merchant) {
         connPhoneEl.innerText = liveBotPhone || 'Not scanned yet';
     }
 
-    prefillWaPairPhoneInput(rawAcctPhone);
+    prefillWaPairPhoneInput(rawAcctPhone, merchant.id);
 
     const waWalletEl = document.getElementById('wa-bound-wallet');
     if (waWalletEl) {
@@ -4200,6 +4230,10 @@ async function logoutMerchant() {
     authToken = '';
     currentDash = null;
     waReverifyHold = null;
+    waPairPhoneUserTouched = false;
+    waPairPhonePrefilledForMerchantId = null;
+    const waPairEl = document.getElementById('wa-pair-phone');
+    if (waPairEl) waPairEl.value = '';
     localStorage.removeItem('hivepay_session_token');
     const loginPw = document.getElementById('login-password');
     if (loginPw) loginPw.value = '';
@@ -5056,12 +5090,16 @@ function populateAccountProfileForm(m, forceReset = false) {
     const otpInput = document.getElementById('prof-phone-otp');
     const badge = document.getElementById('prof-phone-verified-badge');
 
-    const keepActiveEdits = !forceReset && activePage === 'account';
+    const isEditingProfile = Boolean(
+        document.activeElement
+        && (document.activeElement === nameEl || document.activeElement === emailEl || document.activeElement === phoneEl)
+    );
+    const keepActiveEdits = !forceReset && (activePage === 'account' || isEditingProfile);
     const needsPhone = Boolean(
         m.needs_phone_binding
         || isPlaceholderPhone(m.phone)
     );
-    if (!keepActiveEdits || !nameEl.value) {
+    if (!keepActiveEdits || (!isEditingProfile && nameEl && !nameEl.value)) {
         if (nameEl) nameEl.value = m.name || '';
         if (emailEl) emailEl.value = formatDisplayEmail(m.email, '');
         if (phoneEl) phoneEl.value = needsPhone ? '' : (m.phone || '');
