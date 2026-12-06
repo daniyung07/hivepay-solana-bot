@@ -111,6 +111,25 @@ export async function fetchPaymentIntent(txId: string): Promise<PortalTransactio
   const cleanId = String(txId || '').trim();
   const supabase = getSupabaseClient();
 
+  try {
+    const res = await fetch(buildBotApiUrl(`/api/pollar/tx/${encodeURIComponent(cleanId)}`), {
+      credentials: 'same-origin',
+    });
+    if (res.ok) {
+      const payload = await res.json();
+      if (payload?.transaction) {
+        return payload.transaction as PortalTransactionRecord;
+      }
+    } else if (!supabase) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(errBody.detail || `Payment intent not found (${res.status}).`);
+    }
+  } catch (apiErr) {
+    if (!supabase) {
+      throw apiErr;
+    }
+  }
+
   if (supabase) {
     const { data, error } = await supabase
       .from('transactions')
@@ -122,15 +141,7 @@ export async function fetchPaymentIntent(txId: string): Promise<PortalTransactio
     }
   }
 
-  const res = await fetch(buildBotApiUrl(`/api/pollar/tx/${encodeURIComponent(cleanId)}`), {
-    credentials: 'same-origin',
-  });
-  if (!res.ok) {
-    const errBody = await res.json().catch(() => ({}));
-    throw new Error(errBody.detail || `Payment intent not found (${res.status}).`);
-  }
-  const payload = await res.json();
-  return payload.transaction as PortalTransactionRecord;
+  throw new Error('Payment intent not found.');
 }
 
 export async function markPaymentConfirmed(params: {

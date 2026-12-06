@@ -11,7 +11,12 @@ from fastapi import APIRouter, HTTPException, Request
 
 import command_router
 import config as _cfg
-from routers.deps import extract_auth_token, is_platform_admin
+from routers.deps import (
+    extract_auth_token,
+    is_placeholder_phone,
+    is_platform_admin,
+    resolve_merchant_whatsapp_phone,
+)
 import solana_db
 import solana_engine
 import supabase_bridge
@@ -50,10 +55,11 @@ async def api_pollar_connect(request: Request):
         ctx = solana_db.get_merchant_by_session_token(auth_tok)
         if ctx:
             merchant = ctx["merchant"]
-            if is_platform_admin(merchant) or (
-                supabase_bridge.canonical_phone_key(phone)
-                == supabase_bridge.canonical_phone_key(merchant.get("phone") or "")
-            ):
+            req_key = supabase_bridge.canonical_phone_key(phone)
+            acct_key = supabase_bridge.canonical_phone_key(merchant.get("phone") or "")
+            conn_wa = resolve_merchant_whatsapp_phone(merchant, allow_account_fallback=False)
+            conn_key = supabase_bridge.canonical_phone_key(conn_wa) if conn_wa else ""
+            if is_platform_admin(merchant) or req_key == acct_key or (conn_key and req_key == conn_key):
                 authorized = True
 
     if not authorized and command_router.verify_pollar_connect_token(phone, connect_token):
@@ -77,14 +83,74 @@ async def api_pollar_connect(request: Request):
     return {"success": True, "user": saved}
 
 
+def _find_merchant_for_pollar_tx(tx: dict) -> dict | None:
+    """Resolve the owning merchant for a Pollar transaction (by merchant_id or self-deposit phone/wallet)."""
+    mid = tx.get("merchant_id")
+    if mid is not None:
+        try:
+            acc = solana_db.get_merchant_by_id(int(mid))
+            if acc and acc.get("merchant"):
+                return acc["merchant"]
+        except Exception:
+            pass
+
+    sender_raw = str(tx.get("sender_phone") or "").strip().lstrip("@")
+    recip_raw = str(tx.get("recipient_phone") or "").strip().lstrip("@")
+    recip_addr = str(tx.get("recipient_address") or "").strip()
+    if sender_raw and (not recip_raw or sender_raw.lower() == recip_raw.lower()) and recip_addr:
+        conn = None
+        try:
+            conn = solana_db._get_connection()
+            digits = "".join(ch for ch in sender_raw if ch.isdigit())
+            candidates = {sender_raw, f"+{digits}"} if digits else {sender_raw}
+            placeholders = ", ".join("?" for _ in candidates)
+            row = conn.execute(
+                f"SELECT id FROM merchant_accounts WHERE phone IN ({placeholders}) LIMIT 1;",
+                tuple(candidates),
+            ).fetchone()
+            if row:
+                acc = solana_db.get_merchant_by_id(int(row["id"]))
+                if acc and acc.get("merchant"):
+                    m = acc["merchant"]
+                    if (m.get("wallet") or "").strip() == recip_addr:
+                        return m
+        except Exception:
+            pass
+        finally:
+            if conn:
+                conn.close()
+    return None
+
+
 def _clean_pollar_tx(tx: dict) -> dict:
     if not isinstance(tx, dict):
         return tx
-    memo = str(tx.get("memo") or "")
+    out = dict(tx)
+    memo = str(out.get("memo") or "")
     if "hivepay" in memo.lower():
-        cleaned = re.sub(r"\bHivePay\b", "Solabort", memo, flags=re.IGNORECASE)
-        return {**tx, "memo": cleaned}
-    return tx
+        out["memo"] = re.sub(r"\bHivePay\b", "Solabort", memo, flags=re.IGNORECASE)
+
+    merchant = _find_merchant_for_pollar_tx(out)
+    if merchant:
+        live_wa = resolve_merchant_whatsapp_phone(merchant, allow_account_fallback=False)
+        acct_key = supabase_bridge.canonical_phone_key(merchant.get("phone") or "")
+        sender_key = supabase_bridge.canonical_phone_key(str(out.get("sender_phone") or ""))
+        recip_key = supabase_bridge.canonical_phone_key(str(out.get("recipient_phone") or ""))
+        is_self_deposit = bool(sender_key and (not recip_key or sender_key == recip_key))
+        if live_wa:
+            live_handle = solana_db._wallet_table_handle(live_wa)
+            if is_self_deposit and (sender_key == acct_key or is_placeholder_phone(sender_key)):
+                out["sender_phone"] = live_handle
+                if out.get("recipient_phone"):
+                    out["recipient_phone"] = live_handle
+            elif recip_key and (recip_key == acct_key or is_placeholder_phone(recip_key)):
+                out["recipient_phone"] = live_handle
+
+    if is_placeholder_phone(out.get("sender_phone")):
+        out["sender_phone"] = ""
+    if is_placeholder_phone(out.get("recipient_phone")):
+        out["recipient_phone"] = None
+    return out
 
 
 @router.get("/api/pollar/tx/{tx_id}")

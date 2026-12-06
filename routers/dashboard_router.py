@@ -38,6 +38,7 @@ from routers.deps import (
     get_session_manager,
     looks_like_secret_key_or_seed,
     require_merchant_license,
+    resolve_merchant_whatsapp_phone,
 )
 from routers.rate_limit import enforce_rate_limit
 
@@ -562,14 +563,19 @@ def api_dashboard_deposit_pollar(req: DashboardDepositPollarRequest, request: Re
     if tok not in ("SOL", "USDC"):
         raise HTTPException(status_code=400, detail="Token must be SOL or USDC.")
 
-    bot_handle = solana_db._wallet_table_handle(merchant["phone"])
+    wa_phone = resolve_merchant_whatsapp_phone(
+        merchant,
+        ctx.get("whatsapp_session"),
+        allow_account_fallback=True,
+    )
+    bot_handle = solana_db._wallet_table_handle(wa_phone) if wa_phone else ""
     bot_name = (ctx["settings"].get("bot_display_name") or "Solabort").strip() or "Solabort"
     if bot_name.lower() == "hivepay":
         bot_name = "Solabort"
     ptx = supabase_bridge.create_pollar_transaction(
         sender_phone=bot_handle,
         recipient_address=wallet_addr,
-        recipient_phone=bot_handle,
+        recipient_phone=bot_handle or None,
         amount=amt,
         token=tok,
         tx_type="SEND",
@@ -583,6 +589,7 @@ def api_dashboard_deposit_pollar(req: DashboardDepositPollarRequest, request: Re
         "amount": amt,
         "token": tok,
         "recipient_address": wallet_addr,
+        "whatsapp_phone": wa_phone,
     }
 
 

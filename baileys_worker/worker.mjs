@@ -196,7 +196,10 @@ function writeSessionState(status, message, opts = {}) {
   const heartbeatAt = new Date().toISOString();
   const healthUrl = healthPort ? `http://127.0.0.1:${healthPort}` : "";
   const rawJid = opts.phoneJid !== undefined ? opts.phoneJid : (clearLine ? "" : (activeSock?.user?.id || ""));
-  const connectedPhone = clearLine ? "" : jidToPhone(rawJid);
+  const fallbackPhone = clearLine
+    ? ""
+    : (jidToPhone(activeSock?.user?.phoneNumber || "") || (status === "ONLINE" && PAIR_PHONE ? `+${PAIR_PHONE}` : ""));
+  const connectedPhone = clearLine ? "" : (jidToPhone(rawJid) || fallbackPhone);
   const payload = {
     status,
     connected: status === "ONLINE" && wsOpen,

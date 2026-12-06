@@ -3289,6 +3289,32 @@ function renderGamification(prog) {
    Main Dashboard Renderer
    ========================================================================== */
 
+function syncHeaderAndSidebarPhone(merchant, wa) {
+    const m = merchant || {};
+    const waObj = wa || {};
+    const st = String(waObj.status || '').toUpperCase();
+    const liveWaPhone = st === 'DISCONNECTED'
+        ? ''
+        : String(waObj.connected_phone || waObj.bot_phone || '').trim();
+    const safeAcctPhone = isPlaceholderPhone(m.phone) ? '' : String(m.phone || '').trim();
+    const displayPhone = liveWaPhone || safeAcctPhone;
+
+    const navPhoneEl = document.getElementById('nav-user-phone');
+    if (navPhoneEl) {
+        navPhoneEl.innerText = displayPhone || formatDisplayEmail(m.email, 'Account');
+    }
+    const kpiPhoneEl = document.getElementById('kpi-phone');
+    if (kpiPhoneEl) {
+        if (liveWaPhone) {
+            kpiPhoneEl.innerText = `${liveWaPhone} (WhatsApp)`;
+        } else if (safeAcctPhone) {
+            kpiPhoneEl.innerText = m.phone_verified ? `${safeAcctPhone} (Verified)` : safeAcctPhone;
+        } else {
+            kpiPhoneEl.innerText = 'No WhatsApp linked yet';
+        }
+    }
+}
+
 function renderDashboard(data) {
     document.documentElement.classList.remove('hp-boot-authed');
     pendingBootAuthNotice = null;
@@ -3354,10 +3380,9 @@ function renderDashboard(data) {
 
     document.getElementById('brand-title').innerText = normalizeBrandDisplayName(cfg.bot_display_name);
     document.getElementById('nav-user-name').innerText = m.name;
-    document.getElementById('nav-user-phone').innerText = m.phone;
     document.getElementById('kpi-name').innerText = m.name;
     document.getElementById('kpi-email').innerText = formatDisplayEmail(m.email, 'Phone account');
-    document.getElementById('kpi-phone').innerText = m.phone_verified ? `${m.phone} (Verified)` : m.phone;
+    syncHeaderAndSidebarPhone(m, wa);
 
     const modeLabel = m.wallet
         ? (m.wallet_type === 'non_custodial' ? 'Option 2: Pro Wallet (Self-Custody)' : 'Option 1: Easy Wallet (Custodial)')
@@ -3726,6 +3751,7 @@ function updateWaUi(wa, merchant) {
     if (connPhoneEl) {
         connPhoneEl.innerText = liveBotPhone || 'Not scanned yet';
     }
+    syncHeaderAndSidebarPhone(merchant, wa);
 
     prefillWaPairPhoneInput(rawAcctPhone, merchant.id);
 

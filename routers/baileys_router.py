@@ -410,14 +410,26 @@ def api_baileys_pollar_pending(request: Request, merchant_id: Optional[int] = No
     """Return confirmed unnotified Pollar transactions formatted for Baileys delivery."""
     _require_internal_secret(request)
     rows = supabase_bridge.list_confirmed_unnotified_transactions(limit=10, merchant_id=merchant_id)
-    _, cfg = command_router._resolve_active_merchant_context(merchant_id)
+    merchant_rec, cfg = command_router._resolve_active_merchant_context(merchant_id)
     allow_voice = bool(cfg.get("enable_voice_receipts", False))
+
+    from routers.deps import is_placeholder_phone, resolve_merchant_whatsapp_phone
+
+    live_wa = resolve_merchant_whatsapp_phone(merchant_rec, allow_account_fallback=False) if merchant_rec else ""
+    acct_key = supabase_bridge.canonical_phone_key((merchant_rec or {}).get("phone") or "")
 
     items = []
     for tx in rows:
         tx_id = str(tx.get("id") or "")
         sender_phone = str(tx.get("sender_phone") or "").strip()
-        if not tx_id or not sender_phone:
+        if not tx_id:
+            continue
+        sender_key = supabase_bridge.canonical_phone_key(sender_phone)
+        if live_wa and (is_placeholder_phone(sender_phone) or (acct_key and sender_key == acct_key)):
+            sender_phone = solana_db._wallet_table_handle(live_wa)
+        if not sender_phone or is_placeholder_phone(sender_phone):
+            continue
+        if not any(ch.isdigit() for ch in sender_phone):
             continue
         amount_val = float(tx.get("amount") or 0.0)
         token_name = str(tx.get("token") or "SOL").upper()

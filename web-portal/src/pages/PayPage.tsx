@@ -27,6 +27,15 @@ interface PayPageProps {
   pollar: PollarUiContextValue;
 }
 
+function isDisplayableWhatsApp(raw?: string | null): boolean {
+  const clean = String(raw || '').trim().replace(/^@+/, '').toLowerCase();
+  if (!clean) return false;
+  if (clean.startsWith('email:') || clean.startsWith('google:') || clean.startsWith('wallet:')) {
+    return false;
+  }
+  return true;
+}
+
 export function PayPage({ pollar }: PayPageProps) {
   const { id = '' } = useParams();
   const { usdcMint, cluster } = getPortalConfig();
@@ -81,7 +90,7 @@ export function PayPage({ pollar }: PayPageProps) {
     setPayBusy(true);
     setPayError('');
     try {
-      if (tx.sender_phone) {
+      if (isDisplayableWhatsApp(tx.sender_phone) && /\d{7,}/.test(String(tx.sender_phone || ''))) {
         saveConnectedWallet({
           whatsappNumber: tx.sender_phone,
           pollarUserId: pollar.pollarUserId,
@@ -155,6 +164,8 @@ export function PayPage({ pollar }: PayPageProps) {
   }
 
   const isConfirmed = String(tx.status).toLowerCase() === 'confirmed' && Boolean(tx.tx_signature);
+  const showSenderWa = isDisplayableWhatsApp(tx.sender_phone);
+  const showRecipWa = isDisplayableWhatsApp(tx.recipient_phone);
 
   async function handleShowSolanaPayQr() {
     if (!tx) return;
@@ -197,11 +208,13 @@ export function PayPage({ pollar }: PayPageProps) {
         </div>
 
         <dl className="mt-6 divide-y divide-zinc-800 rounded-lg border border-zinc-800 bg-zinc-950/70 text-sm">
-          <div className="flex flex-wrap justify-between gap-2 px-4 py-3">
-            <dt className="text-zinc-400">From WhatsApp</dt>
-            <dd className="font-mono text-white">{tx.sender_phone}</dd>
-          </div>
-          {tx.recipient_phone && (
+          {showSenderWa && (
+            <div className="flex flex-wrap justify-between gap-2 px-4 py-3">
+              <dt className="text-zinc-400">From WhatsApp</dt>
+              <dd className="font-mono text-white">{tx.sender_phone}</dd>
+            </div>
+          )}
+          {showRecipWa && (
             <div className="flex flex-wrap justify-between gap-2 px-4 py-3">
               <dt className="text-zinc-400">Recipient WhatsApp</dt>
               <dd className="font-mono text-white">{tx.recipient_phone}</dd>

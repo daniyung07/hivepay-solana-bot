@@ -925,4 +925,78 @@ def test_t6_09_wa_pair_phone_not_overwritten_during_poll(tmp_path):
             os.environ["SOLANA_DB_PATH"] = old_db_env
 
 
+def test_t6_10_pollar_deposit_uses_connected_whatsapp_phone(isolated_env):
+    """T6-10: Pollar deposit links, /api/pollar/tx/{id}, /api/pollar/connect, and Baileys receipts use the connected WhatsApp SIM, not the registration phone."""
+    client = TestClient(server.app)
+
+    # 1. Register with registration phone A (+2349134105732)
+    reg_a, _, hdrs_a = _register_and_auth(client, name="Connected SIM Merchant", phone="+2349134105732")
+    mid_a = int(reg_a["merchant"]["id"])
+    wallet_a = reg_a["merchant"]["wallet"]
+
+    # Create a legacy/stale Pollar deposit BEFORE connecting SIM B (simulates already-open link in screenshot)
+    stale_tx = supabase_bridge.create_pollar_transaction(
+        sender_phone="@+2349134105732",
+        recipient_address=wallet_a,
+        recipient_phone="@+2349134105732",
+        amount=0.1,
+        token="SOL",
+        tx_type="SEND",
+        memo="Fund Solabort via Pollar (0.1 SOL)",
+        merchant_id=mid_a,
+    )
+
+    # Connect a DIFFERENT WhatsApp SIM B (+2348098765432) to the bot session
+    solana_db.upsert_whatsapp_session(
+        merchant_id=mid_a,
+        session_key=f"merchant_{mid_a}",
+        profile_dir="/tmp/t610",
+        state_file="/tmp/t610_state.json",
+        qr_file="/tmp/t610_qr.png",
+        bound_phone="+2349134105732",
+        bound_email=reg_a["merchant"]["email"],
+        bound_wallet=wallet_a,
+        wallet_type="custodial",
+        status="ONLINE",
+        connected_phone="+2348098765432",
+    )
+
+    # 2. New POST /api/dashboard/deposit/pollar MUST record connected SIM B, NOT registration phone A
+    dep = client.post("/api/dashboard/deposit/pollar", headers=hdrs_a, json={"amount_sol": 0.1, "token": "SOL"})
+    assert dep.status_code == 200, dep.text
+    dj = dep.json()
+    assert dj["whatsapp_phone"] == "+2348098765432"
+
+    tx_new = client.get(f"/api/pollar/tx/{dj['tx_id']}").json()["transaction"]
+    assert tx_new["sender_phone"] == "@+2348098765432", tx_new
+    assert tx_new["recipient_phone"] == "@+2348098765432", tx_new
+
+    # 3. Even an ALREADY-CREATED self-deposit link refreshes to connected SIM B via /api/pollar/tx/{id}
+    tx_refreshed = client.get(f"/api/pollar/tx/{stale_tx['id']}").json()["transaction"]
+    assert tx_refreshed["sender_phone"] == "@+2348098765432", tx_refreshed
+    assert tx_refreshed["recipient_phone"] == "@+2348098765432", tx_refreshed
+
+    # 4. POST /api/pollar/connect accepts the connected WhatsApp SIM B under merchant A's session
+    conn_res = client.post(
+        "/api/pollar/connect",
+        headers=hdrs_a,
+        json={"phone": "+2348098765432", "solana_address": wallet_a, "wallet_type": "pollar_managed"},
+    )
+    assert conn_res.status_code == 200, conn_res.text
+
+    # 5. Email-only account with no WhatsApp connected NEVER leaks @email:... onto /pay/{tx_id}
+    reg_em = client.post(
+        "/api/auth/register",
+        json={"name": "Email Only", "email": "webonly.pollar@example.com", "phone": "", "password": "StrongPass123!", "terms_accepted": True},
+    )
+    assert reg_em.status_code == 200, reg_em.text
+    hdrs_em = {"Authorization": f"Bearer {reg_em.json()['token']}"}
+    dep_em = client.post("/api/dashboard/deposit/pollar", headers=hdrs_em, json={"amount_sol": 0.05, "token": "SOL"})
+    assert dep_em.status_code == 200, dep_em.text
+    tx_em = client.get(f"/api/pollar/tx/{dep_em.json()['tx_id']}").json()["transaction"]
+    assert not str(tx_em.get("sender_phone") or "").startswith(("@email:", "email:")), tx_em
+    assert not str(tx_em.get("recipient_phone") or "").startswith(("@email:", "email:")), tx_em
+
+
+
 

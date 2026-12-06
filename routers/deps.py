@@ -242,3 +242,63 @@ def set_auth_cookie(response: Response, request: Request, token: str) -> None:
         max_age=SESSION_TOKEN_TTL_DAYS * 86400,
         path="/",
     )
+
+
+def is_placeholder_phone(phone: Optional[str]) -> bool:
+    """Return True for synthetic account phone placeholders (google:, wallet:, email:)."""
+    clean = str(phone or "").strip().lstrip("@").lower()
+    return clean.startswith(("google:", "wallet:", "email:"))
+
+
+def resolve_merchant_whatsapp_phone(
+    merchant: Optional[Dict[str, Any]],
+    whatsapp_session: Optional[Dict[str, Any]] = None,
+    *,
+    allow_account_fallback: bool = True,
+) -> str:
+    """
+    Resolve the merchant's LIVE connected WhatsApp number first (from whatsapp_session,
+    session_manager status, or persisted whatsapp_sessions.connected_phone). Only falls
+    back to the account registration phone when no WhatsApp number is connected (skipping
+    google:/wallet:/email: placeholders).
+    """
+    if not merchant:
+        return ""
+
+    if isinstance(whatsapp_session, dict):
+        if str(whatsapp_session.get("status") or "").upper() != "DISCONNECTED":
+            ws_phone = str(
+                whatsapp_session.get("connected_phone")
+                or whatsapp_session.get("bot_phone")
+                or ""
+            ).strip()
+            if ws_phone and not is_placeholder_phone(ws_phone):
+                return ws_phone
+
+    mid = merchant.get("id")
+    if mid is not None:
+        try:
+            mgr = get_session_manager()
+            wa = mgr.get_status(int(mid), merchant=merchant) or {}
+            if str(wa.get("status") or "").upper() != "DISCONNECTED":
+                live_phone = str(wa.get("connected_phone") or wa.get("bot_phone") or "").strip()
+                if live_phone and not is_placeholder_phone(live_phone):
+                    return live_phone
+        except Exception:
+            pass
+
+        try:
+            sess = solana_db.get_whatsapp_session(int(mid)) or {}
+            if str(sess.get("status") or "").upper() != "DISCONNECTED":
+                db_conn = str(sess.get("connected_phone") or "").strip()
+                if db_conn and not is_placeholder_phone(db_conn):
+                    return db_conn
+        except Exception:
+            pass
+
+    if allow_account_fallback:
+        acct_phone = str(merchant.get("phone") or "").strip()
+        if acct_phone and not is_placeholder_phone(acct_phone):
+            return acct_phone
+    return ""
+
