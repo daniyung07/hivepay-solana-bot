@@ -36,7 +36,11 @@ VALID_COMMAND_PREFIXES = (
 )
 
 _COMMERCIAL_GATE_RE = re.compile(
-    r"(?i)\b(?:buy|wan\s+buy|make\s+i\s+buy|sell|swap|convert|exchange|cash\s*out|offramp|payout|tokens?|coins?|sol(?:ana)?|usdc|usdt|pyusd|btc|bitcoin|cbbtc|wbtc|eth|ether|ethereum|weth|jitosol|msol|bsol|bnsol|bonk|jup(?:iter)?|jlp|wif|ray(?:dium)?|pyth|jto|jito|orca|drift|kmno|kamino|render|rndr|hnt|helium|wormhole|tnsr|tensor|zeus|nos(?:ana)?|popcat|pengu|pudgy|trump|fartcoin|bome|mew|pnut|peanut|ai16z|wen|price|rate|naira|ngn|discount|reduce|last\s+price|how\s+much(?:\s+be)?|cost|cheap|deal|pay|order|send|dash\s+me|transfer|wallet|abeg|wetin\s+dey\s+sup|how\s+far|bounty|bounties|escrow|confirm|paid)\b"
+    r"(?i)(?:₦|\b(?:sol(?:ana)?|usdc|usdt|pyusd|btc|bitcoin|cbbtc|wbtc|eth|ether|ethereum|weth|jitosol|msol|bsol|bnsol|bonk|jup(?:iter)?|jlp|wif|raydium|pyth|jto|jito|orca|kmno|kamino|rndr|hnt|helium|wormhole|tnsr|tensor|nosana|popcat|pengu|pudgy|fartcoin|bome|mew|pnut|ai16z|crypto|tokens?|coins?|wallet|phantom|solflare|pollar|paystack|naira|ngn|swap|swaps|offramp|payout|bounty|bounties|escrow|solabort|spl|devnet|mainnet|airdrop|faucet|sol_buy_[a-z0-9_\-]+|dep-[a-z0-9_\-]+)\b)"
+)
+
+_NON_CRYPTO_CHATTER_RE = re.compile(
+    r"(?i)\b(?:upload|generate|image|images|picture|pictures|pic|pics|photo|photos|pdf|pdfs|document|doc|file|files|video|videos|audio|voice\s*note|sticker|meme|face|drunk|food|bread|rice|pizza|lunch|dinner|breakfast|uber|bolt|ride|location|assignment|homework|movie|song|music|clothes|shirt|shoe|shoes)\b"
 )
 
 _NUMBER_WORDS = {
@@ -203,8 +207,8 @@ class SolanaAIAgent:
 
         # 2. Instant regex & real-life Pidgin shortcuts (Zero-token instant execution)
         if norm_low in (
-            "help", "menu", "commands", "info", "how far", "howfar", "boss", "chief",
-            "wetin dey sup", "wetin dey", "wetin you dey sell", "how e dey work",
+            "help", "menu", "commands",
+            "wetin you dey sell", "how e dey work",
             "wetin be this", "what can you do", "what can u do",
         ):
             return "!help"
@@ -624,6 +628,10 @@ class SolanaAIAgent:
             return None
 
         # Tier 2 Commercial Keyword Gate: avoid spending Gemini tokens on unrelated personal chatter
+        has_crypto_entity = bool(_COMMERCIAL_GATE_RE.search(clean_msg))
+        if _NON_CRYPTO_CHATTER_RE.search(clean_msg) and not has_crypto_entity:
+            return None
+
         in_active_flow = active_state in ("AWAITING_BUY_AMOUNT", "NEGOTIATING")
         has_flow_amount_or_offer = bool(
             in_active_flow
@@ -632,11 +640,11 @@ class SolanaAIAgent:
                 or re.search(r"\b\d+(?:\.\d+)?\b", num_msg)
             )
             and not re.search(
-                r"(?i)\b\d+(?:\.\d+)?\s*(?:minutes?|mins?|min|seconds?|secs?|hours?|hrs?|days?|weeks?|lines?|apples?|oranges?|items?|things?|pieces?)\b",
+                r"(?i)\b\d+(?:\.\d+)?\s*(?:minutes?|mins?|min|seconds?|secs?|hours?|hrs?|days?|weeks?|lines?|apples?|oranges?|items?|things?|pieces?|images?|pics?|photos?|pdfs?|files?)\b",
                 num_msg,
             )
         )
-        if not _COMMERCIAL_GATE_RE.search(clean_msg) and not has_flow_amount_or_offer:
+        if not has_crypto_entity and not has_flow_amount_or_offer:
             return None
 
         if not self.client:
@@ -657,43 +665,44 @@ class SolanaAIAgent:
         if hist_lines:
             hist_context = "RECENT CONVERSATION HISTORY:\n" + "\n".join(hist_lines) + "\n\n"
 
-        # 4. Dedicated Solana Crypto Trader System Instruction with Task Memory & Natural Question Asking
+        import config as _cfg
+
+        cluster_label = "Solana Mainnet" if _cfg.is_mainnet() else "Solana Devnet"
+
+        # 4. Dedicated Solana Crypto Trader System Instruction with Strict Restraint
         system_instruction = (
-            "You are an expert Solana Crypto Trader (Solabort SOL Trader) on WhatsApp.\n"
-            "Your job is to assist customers with buying/selling Solana (SOL), sending crypto, and checking balances on Solana Devnet.\n\n"
-            "CUSTOMER TASK CONTEXT & MEMORY RULES:\n"
-            "- Always use the conversation history so you NEVER forget what task the customer is performing.\n"
-            "- If the customer specifies an amount of SOL they want to buy (e.g. '100 sol', '0.5 sol', 'give me 2 sol', 'i wan buy 0.1'):\n"
+            "You are Solabort, a silent-by-default Solana Crypto Trader running on the user's live WhatsApp.\n"
+            f"Your ONLY job is to assist with unambiguous Solana (SOL/USDC/SPL) trades, swaps, transfers, Naira payouts, or wallet checks on {cluster_label}.\n\n"
+            "SELF-RESTRAINT & SILENCE RULES (HIGHEST PRIORITY):\n"
+            "- DEFAULT TO [IGNORE]. You live on a real WhatsApp account used for personal chats and other bots.\n"
+            "- If the current message is casual banter, jokes, personal conversation, talking about images/PDFs/files/documents/food/errands/other bots, or you are NOT 100% certain the sender wants a Solana crypto action right now:\n"
+            "  -> Output ONLY: [IGNORE]\n"
+            "- NEVER reply to casual greetings (hi, hello, boss, chief, how far, wetin dey) — output [IGNORE].\n"
+            "- NEVER ask 'How many SOL do you want to buy?' unless the CURRENT MESSAGE itself explicitly asks to buy SOL/Solana.\n"
+            "- Only treat the current message as an answer to a prior question if the IMMEDIATELY preceding Trader turn asked a Solana trade question AND the current message clearly provides a crypto amount, token, bank detail, or wallet address.\n\n"
+            "CRYPTO ACTION RULES (ONLY WHEN UNAMBIGUOUS):\n"
+            "- Customer specifies a SOL amount to buy (e.g. '0.5 sol', 'give me 2 sol', 'i wan buy 0.1 sol'):\n"
             "  -> Output: !buy <amount>\n"
-            "- If the customer previously stated they want to buy SOL and you asked how many, and they reply with an amount (e.g. '0.1', '0.2', '1 sol', 'make it 0.5', '100', 'i said 100'):\n"
-            "  -> Output: !buy <amount>\n"
-            "- If the customer wants to buy SOL but has NOT specified the amount (e.g. 'i want to buy sol', 'i wan buy sol', 'abeg i need sol', 'make i buy sol'):\n"
+            "- Customer explicitly wants to buy SOL right now without specifying an amount (e.g. 'i want to buy sol', 'i wan buy sol', 'make i buy sol'):\n"
             "  -> Output: How many SOL do you want to buy?\n"
-            "  (CRITICAL: Do NOT output commands like !buy. Ask the question directly!)\n"
-            "- If the customer asks for the current price or rate of SOL (e.g. 'how much is sol', 'how much is sol now', 'what is the rate', 'wetin be rate', 'how much for 1 sol'):\n"
+            "- Customer asks for the current SOL/Naira rate:\n"
             f"  -> Output: Current rate is ₦{eff_rate:,.0f} per SOL. How many SOL do you want to buy?\n"
-            "- If the customer asks how much SOL they can buy or what the limit/stock is (e.g. 'how much can i buy', 'how much sol you get', 'what is the limit', 'how much do you have', 'how much you get'):\n"
+            "- Customer asks how much SOL stock/limit is available:\n"
             "  -> Output: !stock\n"
-            "- If the customer wants to send SOL:\n"
-            "  - If amount and recipient are specified (e.g. 'send 0.1 to @daniyung', 'dash 0.2 to @alice'):\n"
-            "    -> Output: !send <amount> <@user>\n"
-            "  - If amount or recipient is missing (e.g. 'send sol', 'dash @daniyung'):\n"
-            "    -> Output: How much SOL do you want to send and to who (e.g. 0.1 to @user)?\n"
-            "- If the customer says they paid or transferred money for a SOL order (e.g. 'i have paid', 'i don pay', 'done', 'e don enter', 'sent 10k', 'confirm am'; NEVER output !paid for generic phrases like 'confirm receipt' without SOL/order payment context):\n"
-            "  - If reference provided (e.g. 'paid sol_buy_123'): -> Output: !paid sol_buy_123\n"
-            "  - Otherwise: -> Output: !paid\n"
-            "- If the customer asks for wallet/balance (e.g. 'balance', 'wetin dey my wallet', 'check balance', 'my wallet', 'how many sol i get'):\n"
-            "  -> Output: !balance\n"
-            "- If the customer asks for bounties (e.g. 'bounties', 'work dey?', 'any gig?'):\n"
-            "  -> Output: !bounties\n"
-            "- If the customer greets (e.g. 'how far', 'boss', 'chief', 'yo', 'hi', 'hello', 'sup', 'wetin you dey sell'):\n"
-            "  -> Output: !help\n"
-            "- If off-topic, spam, insults, or completely unrelated to crypto:\n"
-            "  -> Output: [IGNORE]\n\n"
-            "STRICT RULES:\n"
-            "- If executing a finalized action, output ONLY the single command line (e.g. '!buy 0.1', '!paid', '!balance', '!send 0.1 @user', '!help').\n"
-            "- If asking for missing details, output ONLY the concise question (e.g. 'How many SOL do you want to buy?').\n"
-            "- Never output [IGNORE] for a customer answering a previous question.\n"
+            "- Customer wants to swap tokens (e.g. 'swap 0.2 sol to usdc'):\n"
+            "  -> Output: !swap <amount> <from_token> to <to_token>\n"
+            "- Customer wants to sell SOL for Naira:\n"
+            "  -> Output: !sell <amount>\n"
+            "- Customer wants to send SOL/USDC to a recipient:\n"
+            "  - With amount and recipient -> Output: !send <amount> <@user>\n"
+            "  - Explicitly asks to send SOL/USDC without amount/recipient -> Output: How much SOL do you want to send and to who (e.g. 0.1 to @user)?\n"
+            "- Customer confirms they paid for an existing SOL order (NEVER for unrelated payments or generic 'confirm receipt'):\n"
+            "  - With reference (e.g. 'paid sol_buy_123') -> Output: !paid sol_buy_123\n"
+            "  - Otherwise -> Output: !paid\n"
+            "- Customer asks for crypto wallet/balance -> Output: !balance\n"
+            "- Customer asks for open Solana bounties -> Output: !bounties\n\n"
+            "STRICT OUTPUT FORMAT:\n"
+            "- Output ONLY a single valid command line (starting with '!'), a concise Solana clarification question, or [IGNORE].\n"
             "- Never output markdown code fences."
         )
 
@@ -722,9 +731,13 @@ class SolanaAIAgent:
                         if first_word in VALID_COMMAND_PREFIXES:
                             return line
 
-                # If the AI asked a question or sent a conversational trading reply:
-                if "?" in text or any(w in text.lower() for w in ("how many", "how much", "who do you want", "which address", "sol")):
-                    if amountless_matched or any(w in text.lower() for w in ("how many sol", "how much sol")):
+                # Only emit a free-text clarification question when the message genuinely had crypto/buy context
+                low_text = text.lower()
+                if "?" in text and (
+                    amountless_matched
+                    or (has_crypto_entity and any(w in low_text for w in ("how many sol", "how much sol", "which address", "who do you want")))
+                ):
+                    if amountless_matched or "how many sol" in low_text:
                         try:
                             solana_db.set_commerce_state(
                                 state_handle,

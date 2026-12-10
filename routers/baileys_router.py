@@ -32,7 +32,11 @@ router = APIRouter()
 BOT_REPLY_PREFIXES = (
     "⚡", "💰", "💳", "✅", "❌", "🤖", "🔥", "🏦", "📦", "🔐",
     "🎉", "⚠️", "🛍️", "✍️", "⏳", "🎯", "🏆", "📭", "📋", "🛒",
-    "🚫", "⛔", "📸", "❓", "📬", "👋",
+    "🚫", "⛔", "📸", "❓", "📬", "👋", "🚨", "🔔",
+)
+
+_EXTERNAL_BOT_ALERT_RE = re.compile(
+    r"(?i)(?:system\s+alert|queued\s+to\s+send|delivered\s+message\s+to|auto[\-\s]?reply|\[\s*bot\s*\]|automated\s+message)"
 )
 
 _RECENT_BOT_REPLIES = deque(maxlen=80)
@@ -41,8 +45,9 @@ _AI_AGENT: Optional[ai_solana.SolanaAIAgent] = None
 
 _CASUAL_GREETING_PHRASES = frozenset({
     "hi", "hello", "hey", "yo", "sup", "hola", "hii", "heyy",
-    "good morning", "good afternoon", "good evening", "morning", "evening",
-    "how far", "howfar", "how you doing", "how are you", "boss", "chief",
+    "good morning", "good afternoon", "good evening", "good day", "morning", "evening",
+    "how far", "howfar", "how you doing", "how are you", "what's up", "whats up",
+    "wetin dey", "wetin dey sup", "boss", "chief", "oga", "bro", "bros", "guy",
     "menu",
 })
 
@@ -98,7 +103,7 @@ def _get_ai_agent() -> ai_solana.SolanaAIAgent:
 
 
 def _is_bot_reply(text: str) -> bool:
-    """Return True if a message matches known bot output prefixes or recent replies."""
+    """Return True if a message matches known bot outputs, external bot alerts, or recent replies."""
     if not text:
         return False
     stripped = text.strip()
@@ -107,8 +112,15 @@ def _is_bot_reply(text: str) -> bool:
     for prefix in BOT_REPLY_PREFIXES:
         if "\ufe0f" in prefix and stripped.startswith(prefix.replace("\ufe0f", "")):
             return True
+    if _EXTERNAL_BOT_ALERT_RE.search(stripped):
+        return True
     normalized = " ".join(stripped.split())[:80]
-    return bool(normalized and normalized in _RECENT_BOT_REPLIES)
+    if normalized and normalized in _RECENT_BOT_REPLIES:
+        return True
+    for recent in _RECENT_BOT_REPLIES:
+        if len(recent) >= 18 and recent in stripped:
+            return True
+    return False
 
 
 def _require_internal_secret(request: Request) -> None:
@@ -213,10 +225,23 @@ def api_baileys_inbound(req: BaileysInboundRequest, request: Request):
         return {"reply_text": None}
 
     is_explicit_cmd = raw_text.startswith("!") or raw_text.startswith("/")
+    effective_self_chat = bool(req.is_self_chat)
     if req.from_me:
         if not allow_self:
             return {"reply_text": None}
-        if not req.is_self_chat and not is_explicit_cmd:
+        # Server-side safeguard: never treat a DM to another contact's phone as self-chat
+        if effective_self_chat and req.remote_jid and req.sender_jid:
+            rem_bare = req.remote_jid.split("@")[0].split(":")[0]
+            snd_bare = req.sender_jid.split("@")[0].split(":")[0]
+            if (
+                "@s.whatsapp.net" in req.remote_jid.lower()
+                and "@s.whatsapp.net" in req.sender_jid.lower()
+                and rem_bare
+                and snd_bare
+                and rem_bare != snd_bare
+            ):
+                effective_self_chat = False
+        if not effective_self_chat and not is_explicit_cmd:
             return {"reply_text": None}
 
     # Build canonical sender handle (+234... or @lid_<digits> prefixed with @ when needed)
@@ -234,7 +259,7 @@ def api_baileys_inbound(req: BaileysInboundRequest, request: Request):
     sender_handle = raw_phone if raw_phone.startswith("@") else f"@{raw_phone}"
 
     ignored_raw = str(live_settings.get("ignored_contacts") or "").strip()
-    if ignored_raw and not req.is_self_chat and not req.from_me:
+    if ignored_raw and not effective_self_chat and not req.from_me:
         if _sender_is_ignored(ignored_raw, req.sender_phone or raw_phone, jid_src, req.push_name):
             return {"reply_text": None, "ignored": True}
 
@@ -289,44 +314,46 @@ def api_baileys_inbound(req: BaileysInboundRequest, request: Request):
             greeting_mode = str(live_settings.get("greeting_mode") or "smart_welcome").strip().lower()
             bot_name = (live_settings.get("bot_display_name") or "Solabort").strip() or "Solabort"
             handled_smart_welcome = False
-            if not is_explicit_cmd and _is_casual_greeting(raw_text) and not req.is_self_chat:
+
+            # Strict Shortcuts Only (prefix_only): ignore ALL non-!/ non-/ messages from other chats
+            if greeting_mode == "prefix_only" and not is_explicit_cmd and not effective_self_chat:
+                handled_smart_welcome = True
+
+            if not handled_smart_welcome and not is_explicit_cmd and _is_casual_greeting(raw_text) and not effective_self_chat:
                 if req.is_group and greeting_mode != "full_bot_menu":
-                    pass
-                else:
+                    handled_smart_welcome = True
+                elif greeting_mode == "smart_welcome":
+                    handled_smart_welcome = True
                     known_user = None
                     try:
                         known_user = solana_db.get_user(clean_sender or sender_handle)
                     except Exception:
                         known_user = None
                     if not known_user:
-                        if greeting_mode == "prefix_only":
-                            handled_smart_welcome = True
-                        elif greeting_mode == "smart_welcome":
-                            handled_smart_welcome = True
-                            c_key = f"{mid}:{clean_sender or sender_handle}"
-                            now_ts = time.time()
-                            last_ts = _RECENT_GREETING_AT.get(c_key, 0.0)
-                            if (now_ts - last_ts) >= 6 * 3600:
-                                if len(_RECENT_GREETING_AT) > 2000:
-                                    _RECENT_GREETING_AT.clear()
-                                _RECENT_GREETING_AT[c_key] = now_ts
-                                hybrid_msg = (
-                                    f"👋 Hi! Thanks for messaging *{bot_name}*.\n\n"
-                                    "• If you're here for Solana orders or crypto, say *\"Buy 0.1 SOL\"* or *\"Help\"*.\n"
-                                    "• Otherwise, just send your message and I'll reply personally shortly!"
-                                )
-                                _RECENT_BOT_REPLIES.append(" ".join(hybrid_msg.split())[:80])
-                                reply_result = {
-                                    "reply_text": hybrid_msg,
-                                    "voice_file": None,
-                                    "is_casual_greeting": True,
-                                    "typing_delay_ms": random.randint(900, 1500),
-                                }
+                        c_key = f"{mid}:{clean_sender or sender_handle}"
+                        now_ts = time.time()
+                        last_ts = _RECENT_GREETING_AT.get(c_key, 0.0)
+                        if (now_ts - last_ts) >= 6 * 3600:
+                            if len(_RECENT_GREETING_AT) > 2000:
+                                _RECENT_GREETING_AT.clear()
+                            _RECENT_GREETING_AT[c_key] = now_ts
+                            hybrid_msg = (
+                                f"👋 Hi! Thanks for messaging *{bot_name}*.\n\n"
+                                "• If you're here for Solana orders or crypto, say *\"Buy 0.1 SOL\"* or *\"Help\"*.\n"
+                                "• Otherwise, just send your message and I'll reply personally shortly!"
+                            )
+                            _RECENT_BOT_REPLIES.append(" ".join(hybrid_msg.split())[:80])
+                            reply_result = {
+                                "reply_text": hybrid_msg,
+                                "voice_file": None,
+                                "is_casual_greeting": True,
+                                "typing_delay_ms": random.randint(900, 1500),
+                            }
 
             if not handled_smart_welcome and not (req.is_group and not is_explicit_cmd and _is_casual_greeting(raw_text)):
                 if raw_text.startswith("!") or raw_text.startswith("/"):
                     cmd = raw_text
-                elif _is_casual_greeting(raw_text) and (req.is_self_chat or greeting_mode == "full_bot_menu"):
+                elif _is_casual_greeting(raw_text) and (effective_self_chat or greeting_mode == "full_bot_menu"):
                     cmd = "!start"
                 elif allow_ai:
                     cmd = _get_ai_agent().parse_intent(

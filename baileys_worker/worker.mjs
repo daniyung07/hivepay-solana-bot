@@ -1031,11 +1031,22 @@ async function startSocket() {
 
         const isGroup = remoteJid.endsWith("@g.us");
         const fromMe = Boolean(msg.key.fromMe);
-        let isSelfChat =
+        let resolvedRemoteJid = msg.key.remoteJidAlt || remoteJid;
+        if (!isGroup && isLidJid(resolvedRemoteJid)) {
+          try {
+            const mappedRemotePn = await sock.signalRepository?.lidMapping?.getPNForLID?.(resolvedRemoteJid);
+            if (mappedRemotePn && !isLidJid(mappedRemotePn)) {
+              resolvedRemoteJid = jidNormalizedUser(mappedRemotePn) || mappedRemotePn;
+            }
+          } catch {
+            // Non-fatal: keep @lid remoteJid cleanly
+          }
+        }
+        const isSelfChat =
           !isGroup &&
           Boolean(
-            (ownJid && areJidsSameUser(remoteJid, ownJid)) ||
-              (ownLid && areJidsSameUser(remoteJid, ownLid))
+            (ownJid && (areJidsSameUser(remoteJid, ownJid) || areJidsSameUser(resolvedRemoteJid, ownJid))) ||
+              (ownLid && (areJidsSameUser(remoteJid, ownLid) || areJidsSameUser(resolvedRemoteJid, ownLid)))
           );
 
         const content = unwrapMessageContent(msg.message);
@@ -1058,9 +1069,6 @@ async function startSocket() {
           } catch {
             // Non-fatal: keep @lid JID cleanly
           }
-        }
-        if (!isSelfChat && !isGroup && fromMe && ownJid && senderJid && areJidsSameUser(senderJid, ownJid)) {
-          isSelfChat = true;
         }
 
         const isExplicitCommand = text.startsWith("!") || text.startsWith("/");

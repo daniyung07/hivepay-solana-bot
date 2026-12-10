@@ -998,5 +998,160 @@ def test_t6_10_pollar_deposit_uses_connected_whatsapp_phone(isolated_env):
     assert not str(tx_em.get("recipient_phone") or "").startswith(("@email:", "email:")), tx_em
 
 
+def test_t6_11_self_restraint_irrelevant_queries_and_bot_conflicts(isolated_env, monkeypatch):
+    """T6-11: Solabort stays strictly silent on irrelevant casual queries, outgoing DMs, and external bot alerts."""
+    monkeypatch.setenv("BAILEYS_INTERNAL_SECRET", "unified_test_baileys_secret_2026")
+    client = TestClient(server.app)
+    reg, _, hdrs = _register_and_auth(client, name="Restraint Shop", phone="+2348091112233")
+    mid = int(reg["merchant"]["id"])
+    b_hdrs = {"X-Baileys-Secret": "unified_test_baileys_secret_2026"}
+
+    # 1. Mock a live Gemini client that would hallucinate a SOL prompt if ever called on irrelevant chatter
+    gemini_calls = []
+
+    class _HallucinatingModels:
+        def generate_content(self, **kwargs):
+            gemini_calls.append(kwargs.get("contents"))
+
+            class _Resp:
+                text = "How many SOL do you want to buy?"
+
+            return _Resp()
+
+    class _FakeGeminiClient:
+        models = _HallucinatingModels()
+
+    ag = ai_solana.SolanaAIAgent(api_keys=["fake-key-for-test"])
+    ag.client = _FakeGeminiClient()
+    h = "+2349134105732"
+
+    irrelevant_queries = [
+        "Send it to me",
+        "Send the image to me",
+        "Are you drunk? Oga upload PDF or generate one image and send",
+        "who you wan make i generate am give 😂",
+        "make i upload picture of my face make you fear 😂",
+        "Can you upload image or PDF",
+        "Abeg call me when you reach",
+        "Buy bread on your way back",
+        "Confirm when you arrive",
+        "Order food for us",
+        "Pay attention to the slide",
+        "boss",
+        "chief",
+        "how far",
+        "wetin dey sup",
+    ]
+    for msg in irrelevant_queries:
+        got = ag.parse_intent(h, msg, merchant_id=mid)
+        assert got is None, f"T6-11 false positive on {msg!r}: {got!r}"
+    assert gemini_calls == [], f"T6-11 leaked irrelevant queries to Gemini: {gemini_calls}"
+
+    # 2. Outgoing DM from_me=True to another contact MUST be ignored even if is_self_chat=True is spoofed/misreported
+    out_dm = client.post(
+        "/api/internal/baileys/inbound",
+        headers=b_hdrs,
+        json={
+            "merchant_id": mid,
+            "remote_jid": "2349134105732@s.whatsapp.net",
+            "sender_jid": "2348091112233@s.whatsapp.net",
+            "sender_phone": "+2348091112233",
+            "from_me": True,
+            "is_self_chat": True,
+            "text": "Send it to me",
+        },
+    )
+    assert out_dm.status_code == 200 and out_dm.json().get("reply_text") is None, out_dm.json()
+
+    # 3. External bot / system alert messages MUST be ignored (no bot-vs-bot ping-pong loop!)
+    for bot_alert in (
+        "✅ Queued to send immediately to me.",
+        '🚨 UDO SYSTEM ALERT 🚨\n✅ Delivered message to me:\n"How many SOL do you want to buy?"',
+        "SYSTEM ALERT: Buy 1 SOL queued to send",
+    ):
+        resp = client.post(
+            "/api/internal/baileys/inbound",
+            headers=b_hdrs,
+            json={
+                "merchant_id": mid,
+                "remote_jid": "2349134105732@s.whatsapp.net",
+                "sender_jid": "2349134105732@s.whatsapp.net",
+                "sender_phone": "+2349134105732",
+                "text": bot_alert,
+            },
+        )
+        assert resp.status_code == 200 and resp.json().get("reply_text") is None, resp.json()
+
+    # 4. Known contact saying casual "boss" / "how far" in smart_welcome mode stays silent
+    solana_db.get_or_create_user("+2349134105732")
+    for greet in ("boss", "how far", "hi", "wetin dey sup"):
+        resp = client.post(
+            "/api/internal/baileys/inbound",
+            headers=b_hdrs,
+            json={
+                "merchant_id": mid,
+                "remote_jid": "2349134105732@s.whatsapp.net",
+                "sender_jid": "2349134105732@s.whatsapp.net",
+                "sender_phone": "+2349134105732",
+                "text": greet,
+            },
+        )
+        assert resp.status_code == 200 and resp.json().get("reply_text") is None, f"Greet leaked on {greet!r}: {resp.json()}"
+
+    # 5. Strict Shortcuts Only (prefix_only) silences ALL non-! messages from external chats while keeping !help working
+    t_tok = solana_db.create_license_token(
+        token_code=f"SOLA-T611-{uuid.uuid4().hex[:6].upper()}",
+        plan_days=1,
+        payment_verified=True,
+    )
+    solana_db.redeem_license_token(
+        token_code=t_tok["token_code"],
+        phone_handle=reg["merchant"]["phone"],
+        pasted_wallet_pubkey=reg["merchant"]["wallet"],
+        merchant_email=reg["merchant"]["email"],
+        wallet_type="custodial",
+    )
+    set_res = client.post("/api/dashboard/settings", headers=hdrs, json={"greeting_mode": "prefix_only"})
+    assert set_res.status_code == 200, set_res.text
+    silent_buy = client.post(
+        "/api/internal/baileys/inbound",
+        headers=b_hdrs,
+        json={
+            "merchant_id": mid,
+            "remote_jid": "2349134105732@s.whatsapp.net",
+            "sender_jid": "2349134105732@s.whatsapp.net",
+            "sender_phone": "+2349134105732",
+            "text": "buy 0.1 sol",
+        },
+    )
+    assert silent_buy.status_code == 200 and silent_buy.json().get("reply_text") is None, silent_buy.json()
+
+    explicit_help = client.post(
+        "/api/internal/baileys/inbound",
+        headers=b_hdrs,
+        json={
+            "merchant_id": mid,
+            "remote_jid": "2349134105732@s.whatsapp.net",
+            "sender_jid": "2349134105732@s.whatsapp.net",
+            "sender_phone": "+2349134105732",
+            "text": "!help",
+        },
+    )
+    assert explicit_help.status_code == 200 and explicit_help.json().get("reply_text"), explicit_help.json()
+
+    # 6. Legitimate crypto NLP intents remain intact
+    assert ag.parse_intent(h, "buy 0.1 sol", merchant_id=mid) == "!buy 0.1"
+    assert ag.parse_intent(h, "swap 0.2 sol to usdc", merchant_id=mid) == "!swap 0.2 SOL to USDC"
+    assert ag.parse_intent(h, "sell 0.5 sol", merchant_id=mid) == "!sell 0.5"
+    assert ag.parse_intent(h, "send 0.1 sol to @alice", merchant_id=mid) == "!send 0.1 SOL @alice"
+    assert ag.parse_intent(h, "how much is 0.5 sol", merchant_id=mid) == "!price 0.5"
+    assert ag.parse_intent(h, "check my balance", merchant_id=mid) == "!balance"
+
+    # 7. Verify worker.mjs no longer contains the broken senderJid === ownJid self-chat override
+    worker_src = (REPO_ROOT / "baileys_worker" / "worker.mjs").read_text(encoding="utf-8")
+    assert "areJidsSameUser(senderJid, ownJid)" not in worker_src
+
+
+
 
 
