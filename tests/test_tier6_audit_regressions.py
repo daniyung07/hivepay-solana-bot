@@ -999,53 +999,67 @@ def test_t6_10_pollar_deposit_uses_connected_whatsapp_phone(isolated_env):
 
 
 def test_t6_11_self_restraint_irrelevant_queries_and_bot_conflicts(isolated_env, monkeypatch):
-    """T6-11: Solabort stays strictly silent on irrelevant casual queries, outgoing DMs, and external bot alerts."""
+    """T6-11: Gemini-first JSON semantic routing (no rigid keyword walls) + silent restraint on banter, outgoing DMs, and bot alerts."""
     monkeypatch.setenv("BAILEYS_INTERNAL_SECRET", "unified_test_baileys_secret_2026")
     client = TestClient(server.app)
     reg, _, hdrs = _register_and_auth(client, name="Restraint Shop", phone="+2348091112233")
     mid = int(reg["merchant"]["id"])
     b_hdrs = {"X-Baileys-Secret": "unified_test_baileys_secret_2026"}
 
-    # 1. Mock a live Gemini client that would hallucinate a SOL prompt if ever called on irrelevant chatter
+    # 1. Mock Gemini 2.5 Flash JSON classifier: verify NO rigid keyword wall blocks natural Pidgin/English,
+    #    ignored banter stays silent without polluting chat memory, and natural crypto requests resolve cleanly.
     gemini_calls = []
 
-    class _HallucinatingModels:
+    class _SemanticModels:
         def generate_content(self, **kwargs):
-            gemini_calls.append(kwargs.get("contents"))
+            contents = str(kwargs.get("contents") or "")
+            current_part = contents.split("CURRENT MESSAGE:", 1)[-1]
+            cfg = kwargs.get("config")
+            assert getattr(cfg, "response_mime_type", None) == "application/json"
+            gemini_calls.append(current_part)
+
+            if "50k worth" in current_part:
+                payload = '{"action": "command", "command": "!buy 0.5"}'
+            elif "how much you dey sell" in current_part:
+                payload = '{"action": "clarify", "reply": "Current rate is ₦93,500/SOL. How much SOL would you like to buy?"}'
+            elif "hack command" in current_part:
+                payload = '{"action": "command", "command": "!drop_database"}'
+            else:
+                payload = '{"action": "ignore"}'
 
             class _Resp:
-                text = "How many SOL do you want to buy?"
+                text = payload
 
             return _Resp()
 
     class _FakeGeminiClient:
-        models = _HallucinatingModels()
+        models = _SemanticModels()
 
     ag = ai_solana.SolanaAIAgent(api_keys=["fake-key-for-test"])
     ag.client = _FakeGeminiClient()
     h = "+2349134105732"
 
-    irrelevant_queries = [
+    # Irrelevant Pidgin/English banter from screenshots -> Gemini returns {"action": "ignore"} -> None & no memory pollution
+    banter_msgs = [
+        "shey na me wan send am to you",
+        "omo wetin be this bot menu again",
+        "na you dey find money to send yourself",
         "Send it to me",
-        "Send the image to me",
         "Are you drunk? Oga upload PDF or generate one image and send",
-        "who you wan make i generate am give 😂",
-        "make i upload picture of my face make you fear 😂",
-        "Can you upload image or PDF",
         "Abeg call me when you reach",
-        "Buy bread on your way back",
-        "Confirm when you arrive",
-        "Order food for us",
-        "Pay attention to the slide",
-        "boss",
-        "chief",
-        "how far",
-        "wetin dey sup",
     ]
-    for msg in irrelevant_queries:
+    for msg in banter_msgs:
         got = ag.parse_intent(h, msg, merchant_id=mid)
         assert got is None, f"T6-11 false positive on {msg!r}: {got!r}"
-    assert gemini_calls == [], f"T6-11 leaked irrelevant queries to Gemini: {gemini_calls}"
+    assert len(gemini_calls) == len(banter_msgs), "Gemini should evaluate natural sentences without a dumb keyword wall"
+    assert solana_db.get_chat_history(h, limit=10, merchant_id=mid) == [], "Ignored personal chats must NOT pollute commerce memory!"
+
+    # Natural Pidgin WITHOUT magic 'sol' keyword still reaches Gemini and maps cleanly!
+    assert ag.parse_intent(h, "abeg I need like 50k worth", merchant_id=mid) == "!buy 0.5"
+    clarify_reply = ag.parse_intent(h, "abeg how much you dey sell today", merchant_id=mid)
+    assert clarify_reply and "How much SOL" in clarify_reply, clarify_reply
+    # Invalid command emitted by LLM is safely rejected
+    assert ag.parse_intent(h, "run hack command please", merchant_id=mid) is None
 
     # 2. Outgoing DM from_me=True to another contact MUST be ignored even if is_self_chat=True is spoofed/misreported
     out_dm = client.post(
