@@ -796,6 +796,7 @@ def test_t6_08_email_signup_and_email_login(tmp_path):
                 assert page.locator("#login-email-wrap").is_hidden()
 
                 page.click("#btn-login-mode-email")
+                page.wait_for_selector("#login-email", state="visible", timeout=5000)
                 page.fill("#login-email", "mobile.user@example.com")
                 page.fill("#login-password", "EmailPass123!")
                 page.click("#btn-login")
@@ -1164,6 +1165,17 @@ def test_t6_11_self_restraint_irrelevant_queries_and_bot_conflicts(isolated_env,
     # 7. Verify worker.mjs no longer contains the broken senderJid === ownJid self-chat override
     worker_src = (REPO_ROOT / "baileys_worker" / "worker.mjs").read_text(encoding="utf-8")
     assert "areJidsSameUser(senderJid, ownJid)" not in worker_src
+
+    # 8. Unfinished onboarding (CHOOSE_MODE) must silently clear on normal chat instead of trapping the user forever
+    onb_h = command_router._clean_handle("+2349134105732")
+    solana_db.set_onboarding_state(onb_h, "CHOOSE_MODE", pending_command="")
+    assert command_router.handle_onboarding_reply("+2349134105732", "What's up", merchant_id=mid) is None
+    assert solana_db.get_onboarding_state(onb_h) is None
+
+    solana_db.set_onboarding_state(onb_h, "CHOOSE_MODE", pending_command="")
+    bad_opt = command_router.handle_onboarding_reply("+2349134105732", "3", merchant_id=mid)
+    assert bad_opt and "Please choose your wallet mode" in (bad_opt.get("reply_text") or "")
+
 
 
 

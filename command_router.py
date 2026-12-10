@@ -781,14 +781,19 @@ def handle_onboarding_reply(
                 "voice_file": None,
             }
 
-        return {
-            "reply_text": (
-                "⚠️ *Please choose your wallet mode:*\n"
-                "Reply `1` for an *Auto-Generated Bot Wallet (Custodial)*, "
-                "`2` to *Connect Your External Wallet (Self-Custody)*, or `cancel`."
-            ),
-            "voice_file": None,
-        }
+        # Only nudge on explicit invalid option guesses (e.g. '3', 'option 3');
+        # if the user moved on to normal chat, silently clear onboarding instead of trapping them forever.
+        if re.fullmatch(r"(?:option\s*)?[0-9]+|mode|wallet\s*mode", lower_cleaned):
+            return {
+                "reply_text": (
+                    "⚠️ *Please choose your wallet mode:*\n"
+                    "Reply `1` for an *Auto-Generated Bot Wallet (Custodial)*, "
+                    "`2` to *Connect Your External Wallet (Self-Custody)*, or `cancel`."
+                ),
+                "voice_file": None,
+            }
+        solana_db.clear_onboarding_state(norm_sender)
+        return None
 
     if step == "AWAITING_EXTERNAL_ADDRESS":
         if _is_option_1_choice(cleaned) and allowed_modes != "non_custodial_only":
@@ -812,15 +817,19 @@ def handle_onboarding_reply(
                 merchant_id=merchant_id,
             )
 
-        return {
-            "reply_text": (
-                "⚠️ *Invalid Solana Public Address*\n"
-                "Please paste a valid 32–44 character Base58 public address (e.g. from Phantom or Solflare), "
-                "never a seed phrase or private key.\n\n"
-                "💡 _Reply `1` to switch to an Auto-Generated Custodial Wallet, or `cancel`._"
-            ),
-            "voice_file": None,
-        }
+        # Only show invalid-address error if the message actually looks like a mistyped token/address (single word >= 16 chars)
+        if " " not in cleaned and len(cleaned) >= 16:
+            return {
+                "reply_text": (
+                    "⚠️ *Invalid Solana Public Address*\n"
+                    "Please paste a valid 32–44 character Base58 public address (e.g. from Phantom or Solflare), "
+                    "never a seed phrase or private key.\n\n"
+                    "💡 _Reply `1` to switch to an Auto-Generated Custodial Wallet, or `cancel`._"
+                ),
+                "voice_file": None,
+            }
+        solana_db.clear_onboarding_state(norm_sender)
+        return None
 
     return None
 
